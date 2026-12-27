@@ -1,0 +1,903 @@
+/* Desenha os ecrãs e responde aos toques. */
+(function () {
+  "use strict";
+  const L = Logica;
+  const { el, icone, aneis, corDaMeta, simboloDaMeta } = Elementos;
+  const $ = (id) => document.getElementById(id);
+
+  let dados = null;
+  let graficosExemplo = false;
+  let vista = "dia";       // período escolhido no ecrã Hoje
+  let dataVista = null;    // null = o período actual
+  let feitasAbertas = false;
+  let listaAberta = false;
+  let metaDoTempo = null;
+  let mesVisto = null;     // "AAAA-MM"; null = o mês actual
+  let mesPorGuardar = null, relogioMes = null;
+  const listasCompletas = new Set();
+  const barrasAntes = new Map();
+
+  /* ---------- Avisos e gravação ---------- */
+
+  function avisar(texto) {
+    const a = $("aviso");
+    a.textContent = texto;
+    a.classList.add("visivel");
+    clearTimeout(avisar.relogio);
+    avisar.relogio = setTimeout(() => a.classList.remove("visivel"), 3500);
+  }
+
+  // Guarda primeiro; só muda o ecrã se tiver ficado mesmo guardado.
+  async function gravar(trabalho, mensagem) {
+    try {
+      await guardarMesPendente();
+      await trabalho();
+      dados = await BD.lerTudo();
+      desenhar();
+      if (mensagem) avisar(mensagem);
+      return true;
+    } catch (e) {
+      console.error(e);
+      avisar("Não foi possível guardar. Tenta outra vez.");
+      return false;
+    }
+  }
+
+  const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const hoje = () => L.hojeEmLuanda();
+  // Antes do arranque, a app trabalha como se fosse o primeiro dia.
+  const diaActivo = () => (dados.definicoes && hoje() < dados.definicoes.inicio ? dados.definicoes.inicio : hoje());
+  const itensDe = (id) => dados.itens.filter((i) => i.metaId === id);
+  const porOrdem = (lista) => lista.slice().sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
+  const ordemSeguinte = (lista) => Math.max(0, ...lista.map((x) => x.ordem || 0)) + 1;
+  const estadoDe = (meta) =>
+    L.estadoMeta(itensDe(meta.id), hoje(), dados.tempos.some((t) => t.metaId === meta.id));
+
+  /* ---------- Janelas ---------- */
+
+  function abrirJanela(...conteudo) {
+    const j = $("janela");
+    j.replaceChildren(...conteudo);
+    if (!j.open) j.showModal();
+  }
+  const fecharJanela = () => $("janela").close();
+
+  function confirmar(titulo, texto, botao, accao) {
+    abrirJanela(
+      el("h2", { id: "janela-titulo" }, titulo),
+      el("p", {}, texto),
+      el("div", { classe: "botoes" },
+        el("button", { type: "button", onclick: fecharJanela, autofocus: true }, "Cancelar"),
+        el("button", { type: "button", classe: "perigo", onclick: () => { fecharJanela(); accao(); } }, botao)));
+  }
+
+  function campo(rotulo, entrada, ajuda) {
+    return el("label", { classe: "campo" }, el("span", {}, rotulo), entrada,
+      ajuda && el("small", {}, ajuda));
+  }
+
+  function formulario(titulo, corpo, aoGuardar, aoApagar) {
+    let ocupado = false;
+    abrirJanela(el("form", {
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        if (ocupado) return;
+        ocupado = true;
+        if (await aoGuardar()) fecharJanela();
+        ocupado = false;
+      },
+    },
+      el("h2", { id: "janela-titulo" }, titulo),
+      corpo,
+      el("div", { classe: "botoes" },
+        el("button", { type: "button", onclick: fecharJanela }, "Cancelar"),
+        el("button", { type: "submit", classe: "principal" }, "Guardar")),
+      aoApagar && el("button", { type: "button", classe: "apagar", onclick: aoApagar }, "Apagar")));
+  }
+
+  const entradaTexto = (valor, maximo) =>
+    el("input", { type: "text", valor, maxlength: maximo || 120, required: true, autocomplete: "off" });
+
+  function textoLimpo(entrada) {
+    const t = entrada.value.trim();
+    entrada.setCustomValidity(t ? "" : "Escreve alguma coisa.");
+    if (!t) { entrada.reportValidity(); entrada.setCustomValidity(""); }
+    return t;
+  }
+
+  /* ---------- Formulários ---------- */
+
+  function editarMeta(meta) {
+    const nome = entradaTexto(meta ? meta.nome : "");
+    const prazo = el("input", { type: "date", required: true, max: dados.definicoes.fim, valor: meta ? meta.prazo : dados.definicoes.fim });
+    const area = el("select", {}, Object.entries(L.AREAS).map(([k, v]) => el("option", { value: k }, v)));
+    area.value = meta ? meta.area : "pessoal";
+    const peso = el("input", { type: "number", inputmode: "numeric", min: 1, max: 100, step: 1, required: true, valor: meta ? meta.peso : 15 });
+    const efeito = el("p", { classe: "efeito", "aria-live": "polite" });
+
+    const proposta = () => Object.assign({}, meta || { id: "nova", ordem: ordemSeguinte(dados.metas) }, {
+      nome: nome.value.trim(), prazo: prazo.value, area: area.value, peso: Number(peso.value),
+    });
+    const calcular = () => {
+      const nova = proposta();
+      if (!(nova.peso > 0)) { efeito.textContent = ""; return; }
+      const metas = dados.metas.filter((m) => m.id !== nova.id).concat(nova);
+      const total = metas.reduce((s, m) => s + m.peso, 0);
+      const antes = L.percentagem(L.progressoGlobal(dados.metas, dados.itens));
+      const depois = L.percentagem(L.progressoGlobal(metas, dados.itens));
+      efeito.textContent = `Vale ${Math.round(nova.peso / total * 100)}% do teu ano.` +
+        (antes === depois ? "" : ` O progresso global passa de ${antes}% para ${depois}%.`);
+    };
+    peso.addEventListener("input", calcular);
+    calcular();
+
+    formulario(meta ? "Editar meta" : "Nova meta", [
+      campo("Nome", nome),
+      campo("Prazo", prazo),
+      campo("Área", area),
+      campo("Peso", peso, "Quanto maior o impacto na tua vida, maior o peso."),
+      efeito,
+    ], async () => {
+      if (!textoLimpo(nome)) return false;
+      const m = proposta();
+      if (!meta) m.id = novoId();
+      return gravar(() => BD.guardar("metas", m), "Meta guardada.");
+    }, meta && (() => {
+      const n = itensDe(meta.id).length;
+      confirmar("Apagar esta meta?",
+        (n === 0 ? `"${meta.nome}" será apagada.`
+          : `"${meta.nome}" será apagada, com ${n === 1 ? "o que tem lá dentro" : `os seus ${n} marcos e actividades`}.`) + " Não dá para desfazer.",
+        "Apagar", async () => {
+          const ok = await gravar(() => BD.apagarMeta(meta.id, itensDe(meta.id).map((i) => i.id),
+            dados.tempos.filter((t) => t.metaId === meta.id).map((t) => t.id)), "Meta apagada.");
+          if (ok) location.hash = "#/metas";
+        });
+    }));
+  }
+
+  // meta = null quando se abre pelo botão "+": a meta escolhe-se no formulário.
+  function editarItem(meta, item, tipoInicial = "diaria") {
+    const marco = !item && tipoInicial === "marco";
+    const texto = entradaTexto(item ? item.texto : "", 160);
+    const metas = L.ordenarMetas(dados.metas, dados.itens);
+    const escolhaMeta = el("select", {}, metas.map((m) => el("option", { value: m.id }, m.nome)));
+    escolhaMeta.value = item ? item.metaId : meta ? meta.id : metas[0].id;
+    const tipo = el("select", {}, Object.entries(L.TIPOS).map(([k, v]) => el("option", { value: k }, v.nome)));
+    tipo.value = item ? item.tipo : tipoInicial;
+    const prazo = el("input", { type: "date", required: true, max: dados.definicoes.fim, valor: item ? item.prazo : diaActivo() });
+    const pontos = el("input", { type: "number", inputmode: "decimal", min: 0.01, max: 100, step: "any", required: true,
+      valor: item ? Math.round(item.pontos * 100) / 100 : L.TIPOS[tipoInicial].pontos });
+    const notaPrazo = el("small", { "aria-live": "polite" });
+    const efeito = el("p", { classe: "efeito", "aria-live": "polite" });
+    let mexeuNosPontos = !!item;
+
+    const niveis = el("div", { classe: "niveis", role: "group", "aria-label": "Impacto" },
+      [["Pequeno", 1], ["Médio", 3], ["Grande", 10]].map(([nome, valor]) =>
+        el("button", { type: "button", "data-pontos": valor, "aria-pressed": "false", onclick: () => {
+          pontos.value = valor; mexeuNosPontos = true; calcular();
+        } }, nome)));
+
+    // Repetição: só ao criar uma actividade diária.
+    const diasEscolhidos = new Set();
+    const ate = el("input", { type: "date", max: dados.definicoes.fim, valor: dados.metas.find((m) => m.id === escolhaMeta.value).prazo });
+    let mexeuNoFim = false;
+    const campoAte = campo("Repetir até", ate);
+    const semana = el("div", { classe: "niveis dias" }, [["S", 1, "Segunda"], ["T", 2, "Terça"], ["Q", 3, "Quarta"], ["Q", 4, "Quinta"], ["S", 5, "Sexta"], ["S", 6, "Sábado"], ["D", 0, "Domingo"]]
+      .map(([letra, n, nome]) => {
+        const b = el("button", { type: "button", "aria-label": nome, "aria-pressed": "false", onclick: () => {
+          if (!diasEscolhidos.delete(n)) diasEscolhidos.add(n);
+          b.setAttribute("aria-pressed", String(diasEscolhidos.has(n)));
+          calcular();
+        } }, letra);
+        return b;
+      }));
+    const repetir = el("div", { role: "group", "aria-label": "Repetir nestes dias" }, el("span", {}, "Repetir nestes dias (opcional)"), semana, campoAte);
+    const campoPontos = el("div", {}, campo("Impacto em pontos", pontos, "Quanto mais te aproxima da meta, mais pontos."), niveis);
+
+    const emSerie = () => !item && tipo.value === "diaria" && diasEscolhidos.size > 0;
+
+    // Devolve o que vai ser guardado: um item, ou todos os da série.
+    function propostas() {
+      const base = Object.assign({}, item || { feito: false, feitoEm: null }, { metaId: escolhaMeta.value, texto: texto.value.trim(), tipo: tipo.value });
+      if (emSerie()) {
+        const datas = prazo.value && ate.value ? L.datasDaSerie(prazo.value, ate.value, [...diasEscolhidos]) : [];
+        return datas.map((d) => Object.assign({}, base, { prazo: d, pontos: L.PONTOS_DA_SERIE / datas.length }));
+      }
+      const valor = Number(pontos.value);
+      return [Object.assign(base, {
+        // Se os pontos não foram mudados, mantém o valor exacto que já tinham.
+        pontos: item && valor === Math.round(item.pontos * 100) / 100 ? item.pontos : valor,
+        prazo: prazo.value && L.ajustarPrazo(tipo.value, prazo.value, dados.definicoes.fim),
+      })];
+    }
+
+    function calcular() {
+      const serie = emSerie();
+      repetir.hidden = !!item || tipo.value !== "diaria";
+      campoAte.hidden = !serie;
+      campoPontos.hidden = serie;
+      pontos.disabled = serie;
+      for (const b of niveis.children) b.setAttribute("aria-pressed", String(b.dataset.pontos === pontos.value));
+      const novos = propostas();
+      notaPrazo.textContent = !serie && novos[0].prazo && novos[0].prazo !== prazo.value
+        ? `Conta até ${L.formatarData(novos[0].prazo)}, o fim ${tipo.value === "semanal" ? "da semana" : "do mês"}.` : "";
+      if (serie && !novos.length) { efeito.textContent = "Não há nenhum desses dias entre as duas datas."; return; }
+      if (!novos.every((n) => n.pontos > 0)) { efeito.textContent = ""; return; }
+      const itens = itensDe(escolhaMeta.value);
+      const antes = L.percentagem(L.progressoMeta(itens));
+      const depois = L.percentagem(L.progressoMeta(itens.filter((i) => !item || i.id !== item.id).concat(novos)));
+      efeito.textContent = (serie ? `${novos.length} ${novos.length === 1 ? "vez" : "vezes"}. Todas juntas valem ${L.PONTOS_DA_SERIE} pontos. ` : "") +
+        (antes === depois ? "" : `O progresso desta meta passa de ${antes}% para ${depois}%.`);
+    }
+    tipo.addEventListener("change", () => {
+      if (!mexeuNosPontos) pontos.value = L.TIPOS[tipo.value].pontos;
+      calcular();
+    });
+    escolhaMeta.addEventListener("change", () => {
+      if (!mexeuNoFim) ate.value = dados.metas.find((m) => m.id === escolhaMeta.value).prazo;
+      calcular();
+    });
+    pontos.addEventListener("input", () => { mexeuNosPontos = true; calcular(); });
+    prazo.addEventListener("input", calcular);
+    ate.addEventListener("input", () => { mexeuNoFim = true; calcular(); });
+    calcular();
+
+    const campoPrazo = campo(item || marco ? "Prazo" : "Dia", prazo);
+    campoPrazo.append(notaPrazo);
+    formulario(item ? "Editar" : marco ? "Novo marco" : "Nova actividade", [
+      campo("O que é", texto),
+      (!meta || item) && campo("Meta", escolhaMeta),
+      campoPrazo,
+      repetir,
+      el("details", { open: !!item || marco }, el("summary", {}, "Mais opções"), campo("Tipo", tipo), campoPontos),
+      efeito,
+    ].filter(Boolean), async () => {
+      if (!textoLimpo(texto)) return false;
+      const novos = propostas();
+      if (!novos.length) return false;
+      const serieId = emSerie() ? novoId() : null;
+      const prontos = novos.map((n) => Object.assign(n, item ? {} : { id: novoId() }, serieId ? { serieId } : {}));
+      return gravar(() => BD.guardarVarios("itens", prontos), prontos.length > 1 ? `${prontos.length} actividades guardadas.` : "Guardado.");
+    }, item && (() => apagarItem(item)));
+  }
+
+  function apagarItem(item) {
+    const irmaos = item.serieId ? dados.itens.filter((i) => i.serieId === item.serieId && !i.feito) : [];
+    if (irmaos.length < 2) {
+      confirmar("Apagar?", `"${item.texto}" será apagado. Não dá para desfazer.`, "Apagar",
+        () => gravar(() => BD.apagar("itens", item.id), "Apagado."));
+      return;
+    }
+    const opcao = (nome, ids) => el("button", { type: "button", classe: "perigo", onclick: () => {
+      fecharJanela();
+      gravar(() => BD.apagarVarios("itens", ids), "Apagado.");
+    } }, nome);
+    abrirJanela(
+      el("h2", { id: "janela-titulo" }, "Apagar?"),
+      el("p", {}, `"${item.texto}" repete-se. O que já fizeste fica. Não dá para desfazer.`),
+      el("div", { classe: "botoes empilhados" },
+        opcao(`Só a de ${L.formatarData(item.prazo)}`, [item.id]),
+        opcao(`Todas as ${irmaos.length} por fazer`, irmaos.map((i) => i.id)),
+        el("button", { type: "button", onclick: fecharJanela }, "Cancelar")));
+  }
+
+  function editarEspera(registo) {
+    const nome = entradaTexto(registo ? registo.nome : "");
+    const nota = el("input", { type: "text", valor: registo ? registo.nota || "" : "", maxlength: 160, autocomplete: "off" });
+    formulario(registo ? "Editar" : "Pôr em espera", [campo("Nome", nome), campo("Nota (opcional)", nota)], async () => {
+      if (!textoLimpo(nome)) return false;
+      const r = Object.assign({}, registo || { id: novoId(), ordem: ordemSeguinte(dados.emEspera) },
+        { nome: nome.value.trim(), nota: nota.value.trim() });
+      return gravar(() => BD.guardar("emEspera", r), "Guardado.");
+    }, registo && (() => confirmar("Apagar?", `"${registo.nome}" será apagado. Não dá para desfazer.`, "Apagar",
+      () => gravar(() => BD.apagar("emEspera", registo.id), "Apagado."))));
+  }
+
+  /* ---------- Importar ---------- */
+
+  async function importar(ficheiro) {
+    let novos;
+    try {
+      let lido;
+      try { lido = JSON.parse(await ficheiro.text()); }
+      catch { throw new Error("O ficheiro não é um JSON válido."); }
+      novos = L.validarDados(lido);
+    } catch (e) {
+      confirmarErro(e.message);
+      return;
+    }
+    const guardar = async () => {
+      const ok = await gravar(async () => { await BD.substituirTudo(novos); await BD.guardarCopia(hoje()); }, "Dados importados.");
+      if (!ok) return;
+      location.hash = "#/hoje";
+      // Pede ao browser para não apagar os dados quando faltar espaço.
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    };
+    const vazio = !dados.metas.length && !dados.itens.length && !dados.emEspera.length && !dados.meses.length;
+    if (vazio) return guardar();
+    confirmar("Substituir tudo?",
+      `O ficheiro tem ${novos.metas.length} metas e ${novos.itens.length} marcos e actividades. Os dados que tens agora na app serão apagados.`,
+      "Substituir", guardar);
+  }
+
+  function confirmarErro(mensagem) {
+    abrirJanela(
+      el("h2", { id: "janela-titulo" }, "Não foi possível importar"),
+      el("p", {}, mensagem),
+      el("p", {}, "Os teus dados não foram alterados."),
+      el("div", { classe: "botoes" }, el("button", { type: "button", classe: "principal", onclick: fecharJanela }, "Fechar")));
+  }
+
+  const botaoImportar = (classe) =>
+    el("button", { type: "button", classe, onclick: () => $("ficheiro").click() }, "Importar");
+
+  /* ---------- Ecrãs ---------- */
+
+  // A barra parte do valor que tinha da última vez, para se ver a subir.
+  function barra(fraccao, nome) {
+    const p = L.percentagem(fraccao);
+    const antes = barrasAntes.has(nome) ? barrasAntes.get(nome) : p;
+    barrasAntes.set(nome, p);
+    const cheio = el("span");
+    cheio.style.width = antes + "%";
+    if (antes !== p) requestAnimationFrame(() => requestAnimationFrame(() => { cheio.style.width = p + "%"; }));
+    return el("div", { classe: "barra", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": p, "aria-label": nome }, cheio);
+  }
+
+  function cabecalho(titulo, voltar, porCima) {
+    return el("header", { classe: "topo" },
+      voltar && el("a", { href: voltar, classe: "redondo", "aria-label": "Voltar" }, icone("voltar")),
+      el("div", {}, porCima && el("small", {}, porCima), el("h1", {}, titulo)),
+      !voltar && dados.definicoes && hoje() < dados.definicoes.inicio && el("a", { href: "#/definicoes", classe: "pilula" }, "Teste"),
+      !voltar && dados.definicoes && L.precisaDeCopia(dados.ultimaCopia, hoje()) && el("a", { href: "#/definicoes", classe: "pilula" }, "Fazer cópia"),
+      !voltar && el("a", { href: "#/definicoes", classe: "redondo", "aria-label": "Definições" }, icone("definicoes")));
+  }
+
+  function etiquetaEstado(estado) {
+    const [classe, sinal] = { "Atrasada": ["atrasada", "alerta"], "Concluída": ["concluida", "certo"], "Em curso": ["curso"] }[estado] || [""];
+    return el("span", { classe: "estado " + classe }, sinal && icone(sinal), estado);
+  }
+
+  function ecraVazio(titulo) {
+    return [cabecalho(titulo),
+      el("section", { classe: "vazio" },
+        el("p", {}, "Ainda não há metas."),
+        // navigator.standalone só existe no iPhone e no iPad.
+        navigator.standalone === false && el("p", { classe: "efeito" }, "Estás no Safari. Instala primeiro a app: Partilhar, Adicionar ao ecrã principal. Depois abre-a pelo ícone e importa lá os dados."),
+        el("p", {}, "Importa o teu ficheiro de dados para começar."),
+        botaoImportar("principal"))];
+  }
+
+  function ecraMetas() {
+    if (!dados.definicoes) return ecraVazio("Metas");
+    const h = diaActivo();
+    const falta = L.diasEntre(hoje(), dados.definicoes.inicio);
+    return [
+      cabecalho("Metas"),
+      resumoDoAno(h),
+      falta > 0 && el("p", { classe: "nota modo-teste" },
+        `Modo de teste. A contagem começa a ${L.formatarData(dados.definicoes.inicio)}, ${falta === 1 ? "amanhã" : `daqui a ${falta} dias`}.`),
+      el("div", { classe: "widget lista-metas" }, L.ordenarMetas(dados.metas, dados.itens).map((m) => cartaoMeta(m, h))),
+      el("button", { type: "button", classe: "acrescentar", onclick: () => editarMeta(null) }, icone("mais"), "Nova meta"),
+      el("section", { classe: "widget espera" },
+        el("h2", {}, "Em espera"),
+        el("p", { classe: "nota" }, "Não conta para o progresso."),
+        el("ul", { classe: "linhas" }, porOrdem(dados.emEspera).map((e) =>
+          el("li", {}, el("button", { type: "button", classe: "linha-botao", onclick: () => editarEspera(e) },
+            el("span", {}, e.nome, e.nota && el("small", {}, e.nota)), icone("editar"))))),
+        el("button", { type: "button", classe: "acrescentar", onclick: () => editarEspera(null) }, icone("mais"), "Acrescentar")),
+    ];
+  }
+
+  function resumoDoAno(h) {
+    const p = L.percentagem(L.progressoGlobal(dados.metas, dados.itens));
+    const marcos = dados.itens.filter((i) => i.tipo === "marco");
+    const prox = L.proximaAccao(dados.itens.filter((i) => i.prazo >= h));
+    const atrasados = dados.itens.filter((i) => L.estaAtrasado(i, h)).length;
+    const numero = (valor, nome) => el("div", {}, el("strong", {}, valor), el("span", {}, nome));
+    return el("section", { classe: "widget resumo" },
+      el("div", { classe: "resumo-topo" }, el("span", {}, "O meu ano"), el("strong", {}, p + "%")),
+      barra(p / 100, "Progresso global"),
+      el("div", { classe: "numeros" },
+        numero(`${marcos.filter((i) => i.feito).length} de ${marcos.length}`, "marcos feitos"),
+        numero(String(atrasados), atrasados === 1 ? "atrasado" : "atrasados"),
+        numero(prox ? L.formatarData(prox.prazo) : "Nenhum", prox ? "prazo, " + L.descreverPrazo(prox.prazo, h) : "próximo prazo")));
+  }
+
+  function cartaoMeta(m, h) {
+    const itens = itensDe(m.id);
+    const prox = L.proximaAccao(itens);
+    const estado = estadoDe(m);
+    return el("a", { href: "#/metas/" + encodeURIComponent(m.id), classe: "cartao " + corDaMeta(m) },
+      el("i", { classe: "anel" }, aneis([{ chave: "meta" + m.id, fraccao: L.progressoMeta(itens), cor: "var(--cor)" }], { tamanho: 60, grossura: 4.5, nome: "" }),
+        el("b", {}, L.percentagem(L.progressoMeta(itens)) + "%")),
+      el("div", { classe: "cartao-texto" },
+        el("h2", {}, m.nome),
+        el("p", {}, prox ? prox.texto : itens.length ? "Tudo feito." : "Ainda sem marcos."),
+        el("div", { classe: "cartao-pe" }, etiquetaEstado(estado),
+          prox && el("small", { classe: L.estaAtrasado(prox, h) ? "atraso" : "" },
+            `${L.formatarData(prox.prazo)}, ${L.descreverPrazo(prox.prazo, h)}`))));
+  }
+
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function marcar(i, feito) {
+    const noHoje = $("ecra").dataset.dia;
+    const antes = L.percentagem(L.progressoMeta(itensDe(i.metaId)));
+    const linha = $("item-" + i.id);
+    if (linha) linha.closest("li").classList.toggle("a-sair", feito);
+    // Fica logo guardado; o ecrã só se refaz depois de a linha sair.
+    const ok = await gravar(async () => {
+      await BD.guardar("itens", Object.assign({}, i, { feito, feitoEm: feito ? diaActivo() : null }));
+      if (noHoje && feito) await espera(480);
+    });
+    if (!ok || !feito) return ok;
+    const meta = dados.metas.find((m) => m.id === i.metaId);
+    const depois = L.percentagem(L.progressoMeta(itensDe(i.metaId)));
+    if (depois === 100 && antes < 100) { celebrar(); avisar(`${meta.nome}: concluída`); }
+    else if (noHoje && diaFechado()) { celebrar(); avisar("Dia fechado"); }
+    else if (depois > antes) avisar(`${antes}% → ${depois}%`);
+    return ok;
+  }
+
+  function diaFechado() {
+    const h = diaActivo();
+    const r = L.itensDoPeriodo(dados.itens, h, h, h);
+    return r.total > 0 && !r.acumuladas.length && !r.porFazer.length;
+  }
+
+  // Um brilho breve no bloco dos anéis.
+  function celebrar() {
+    const w = document.querySelector(".w-aneis");
+    if (w) w.classList.add("celebra");
+  }
+
+  // Com mostrarMeta, a linha diz a que meta pertence em vez de mostrar os pontos.
+  function linhaItem(i, h, mostrarMeta) {
+    const id = "item-" + i.id;
+    const meta = dados.metas.find((m) => m.id === i.metaId);
+    const caixa = el("input", { type: "checkbox", id, checked: i.feito, onchange: async () => {
+      if (!await marcar(i, caixa.checked)) caixa.checked = i.feito;
+    } });
+    const tipo = i.tipo === "marco" ? (mostrarMeta ? "Marco, " : "") : i.serieId ? "Repetida, " : L.TIPOS[i.tipo].nome + ", ";
+    const quando = i.feito
+      ? (i.feitoEm ? "feito a " + L.formatarData(i.feitoEm) : "feito")
+      : `${L.formatarData(i.prazo)}, ${L.descreverPrazo(i.prazo, h)}`;
+    return el("li", { classe: corDaMeta(meta) + (i.feito ? " feito" : "") },
+      el("label", { for: id }, caixa,
+        el("span", {}, el("span", { classe: "texto" }, i.texto),
+          mostrarMeta && el("small", { classe: "da-meta" }, el("i"), meta.nome),
+          el("small", { classe: L.estaAtrasado(i, h) ? "atraso" : "" }, tipo + quando + (mostrarMeta ? "" : " · " + L.formatarPontos(i.pontos))))),
+      el("button", { type: "button", classe: "botao-icone", "aria-label": "Editar: " + i.texto, onclick: () => editarItem(meta, i) }, icone("editar")));
+  }
+
+  // Listas grandes mostram as primeiras 20 linhas e um botão para ver o resto.
+  function listaItens(chave, itens, h, mostrarMeta) {
+    const limite = listasCompletas.has(chave) ? itens.length : 20;
+    return [
+      el("ul", { classe: "linhas" }, itens.slice(0, limite).map((i) => linhaItem(i, h, mostrarMeta))),
+      itens.length > limite && el("button", { type: "button", classe: "acrescentar", onclick: () => { listasCompletas.add(chave); desenhar(); } }, `Ver todas (${itens.length})`),
+    ];
+  }
+
+  /* ---------- Hoje ---------- */
+
+  // Um bloco do ecrã Hoje. Com acção, o bloco inteiro é um botão.
+  const bloco = (classe, props, ...filhos) => el(props.onclick ? "button" : props.href ? "a" : "section",
+    Object.assign({ classe: "widget " + classe }, props.onclick ? { type: "button" } : {}, props), ...filhos);
+
+  function ecraHoje() {
+    if (!dados.definicoes) return ecraVazio("Hoje");
+    const h = diaActivo();
+    const base = dataVista || h;
+    return [
+      cabecalho("Hoje", null, L.periodo("dia", h).titulo),
+      faixaDaSemana(h, base),
+      el("div", { classe: "widgets" },
+        widgetAneis(h), widgetLista(h, base), widgetPrazo(h), widgetTempo(h), widgetMetas()),
+    ];
+  }
+
+  // Os sete dias, cada um com o seu anel. Tocar num dia mostra o que ele tem.
+  function faixaDaSemana(h, base) {
+    const { de } = L.periodo("semana", base);
+    return el("div", { classe: "faixa-semana", role: "group", "aria-label": "Dias da semana" }, ["S", "T", "Q", "Q", "S", "S", "D"].map((letra, n) => {
+      const d = L.somarDias(de, n);
+      const r = L.itensDoPeriodo(dados.itens, d, d, h);
+      const activo = L.diasComMovimento(dados.itens, dados.tempos, d, d).length > 0;
+      const fora = d < dados.definicoes.inicio || d > dados.definicoes.fim;
+      return el("button", { type: "button", disabled: fora, "aria-pressed": String(vista === "dia" && d === base),
+        classe: (d === h ? "agora" : "") + (activo ? " activo" : ""),
+        "aria-label": `${L.formatarData(d)}, ${r.feitas.length} de ${r.total} feitas${activo ? ", dia activo" : ""}`,
+        onclick: () => transitar(() => { vista = "dia"; dataVista = d === h ? null : d; listaAberta = feitasAbertas = false; }) },
+      el("span", {}, letra),
+      el("i", {}, aneis([{ chave: "dia" + d, fraccao: r.total ? r.feitas.length / r.total : 0, cor: "var(--w-verde)" }], { tamanho: 38, grossura: 3, nome: "" }),
+        el("b", {}, String(Number(d.slice(8))))));
+    }));
+  }
+
+  function widgetAneis(h) {
+    const ano = L.progressoGlobal(dados.metas, dados.itens);
+    const dia = L.itensDoPeriodo(dados.itens, h, h, h);
+    const tempo = L.tempoDaSemana(dados.tempos, h).total, limite = dados.definicoes.limiteSemanal;
+    const linha = (cor, nome, valor, resto) => el("div", { classe: "medida " + cor }, el("span", {}, nome), el("strong", {}, valor, resto && el("small", {}, resto)));
+    return bloco("w-aneis", { href: "#/graficos", "aria-label": "Resumo. Abrir gráficos" },
+      aneis([
+        { chave: "ano", fraccao: ano, cor: "var(--w-azul)" },
+        { chave: "dia", fraccao: dia.total ? dia.feitas.length / dia.total : 0, cor: "var(--w-verde)" },
+        { chave: "tempo", fraccao: tempo / limite, cor: "var(--w-coral)" },
+      ], { tamanho: 152, grossura: 14, intervalo: 5, nome: "Ano, dia e tempo da semana" }),
+      el("div", { classe: "medidas" },
+        linha("azul", "Ano", String(L.percentagem(ano)), "%"),
+        linha("verde", "Dia", String(dia.feitas.length), "/" + dia.total),
+        linha(tempo > limite ? "passou" : "coral", tempo > limite ? "Acima do limite" : "Tempo", L.formatarMinutos(tempo).replace(" min", ""), (tempo < 60 ? "min" : "") + "/" + L.formatarMinutos(limite))));
+  }
+
+  function widgetLista(h, base) {
+    const p = L.periodo(vista, base);
+    const r = L.itensDoPeriodo(dados.itens, p.de, p.ate, h);
+    const { inicio, fim } = dados.definicoes;
+    const actual = p.de <= h && h <= p.ate;
+    const curtos = { dia: ["D", "Dia"], semana: ["S", "Semana"], mes: ["M", "Mês"], trimestre: ["3M", "Trimestre"], semestre: ["6M", "Semestre"], ano: ["A", "Ano"] };
+    const titulo = vista === "dia" ? (actual ? "Hoje" : p.titulo.split(",")[0].replace("-feira", "") + " " + Number(p.de.slice(8)))
+      : vista === "semana" ? (actual ? "Esta semana" : p.titulo) : vista === "mes" ? p.titulo.split(" ")[0] : p.titulo;
+    const porFazer = [...r.acumuladas, ...r.porFazer];
+    const MAXIMO = 4;
+    const visiveis = listaAberta ? porFazer.slice(0, 60) : porFazer.slice(0, porFazer.length === MAXIMO + 1 ? MAXIMO + 1 : MAXIMO);
+    const escondidas = porFazer.length - visiveis.length;
+    const seta = (nome, data, parado, classe) => el("button", { type: "button", classe: "seta " + classe, "aria-label": nome, disabled: parado,
+      onclick: () => transitar(() => { dataVista = data; listaAberta = feitasAbertas = false; }) }, icone("voltar"));
+    return bloco("w-lista", {},
+      el("div", { classe: "segmentos", role: "group", "aria-label": "Período" }, Object.entries(curtos).map(([k, [letra, nome]]) =>
+        el("button", { type: "button", "aria-label": nome, "aria-pressed": String(k === vista),
+          onclick: () => transitar(() => { vista = k; dataVista = null; listaAberta = feitasAbertas = false; }) }, letra))),
+      el("div", { classe: "lista-topo" }, el("h2", {}, titulo),
+        r.acumuladas.length > 0 && el("span", { classe: "em-atraso" }, `${r.acumuladas.length} em atraso`),
+        el("span", { classe: "setas" }, seta("Período anterior", L.somarDias(p.de, -1), p.de <= inicio, ""), seta("Período seguinte", L.somarDias(p.ate, 1), p.ate >= fim, "virado"))),
+      visiveis.length > 0 && el("ul", { classe: "tarefas" }, visiveis.map((i) => tarefa(i, h))),
+      escondidas > 0 && el("button", { type: "button", classe: "mais-linhas", onclick: () => transitar(() => { listaAberta = true; }) }, `Mais ${escondidas}`),
+      !porFazer.length && el("div", { classe: "limpo" }, el("i", { classe: r.feitas.length ? "cheio" : "" }, icone(r.feitas.length ? "certo" : "estrela")),
+        el("strong", {}, r.feitas.length ? "Tudo feito" : "Livre")),
+      r.feitas.length > 0 && el("button", { type: "button", classe: "mais-linhas feitas-botao", "aria-expanded": String(feitasAbertas),
+        onclick: () => transitar(() => { feitasAbertas = !feitasAbertas; }) }, icone("certo"), `${r.feitas.length} ${r.feitas.length === 1 ? "feita" : "feitas"}`),
+      feitasAbertas && el("ul", { classe: "tarefas" }, r.feitas.slice(0, 60).map((i) => tarefa(i, h))));
+  }
+
+  // Círculo para marcar, texto para abrir. O resto só aparece ao tocar.
+  function tarefa(i, h) {
+    const meta = dados.metas.find((m) => m.id === i.metaId);
+    const id = "item-" + i.id;
+    const atraso = L.estaAtrasado(i, h);
+    const caixa = el("input", { type: "checkbox", id, checked: i.feito, "aria-label": `${i.texto}, ${meta.nome}`, onchange: async () => {
+      if (!await marcar(i, caixa.checked)) caixa.checked = i.feito;
+    } });
+    return el("li", { classe: corDaMeta(meta) + (i.feito ? " feito" : "") },
+      el("label", { for: id }, caixa),
+      el("button", { type: "button", classe: "tarefa-texto", "aria-label": `Abrir: ${i.texto}`, onclick: () => editarItem(meta, i) },
+        el("span", {}, i.texto),
+        !i.feito && i.prazo !== h && el("small", { classe: atraso ? "atraso" : "" }, atraso ? `${-L.diasEntre(h, i.prazo)} d` : L.formatarData(i.prazo)),
+        el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta)))));
+  }
+
+  function widgetPrazo(h) {
+    const i = L.ordenarItens(dados.itens.filter((x) => x.tipo === "marco" && !x.feito && x.prazo >= h))[0];
+    if (!i) return bloco("w-prazo", {}, el("strong", { classe: "enorme" }, icone("certo")), el("p", {}, "Sem marcos à vista"));
+    const meta = dados.metas.find((m) => m.id === i.metaId);
+    const dias = L.diasEntre(h, i.prazo);
+    return bloco("w-prazo", { onclick: () => editarItem(meta, i), "aria-label": `Próximo marco: ${i.texto}, ${L.descreverPrazo(i.prazo, h)}` },
+      el("div", { classe: "w-topo" }, el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta))), el("span", {}, L.formatarData(i.prazo))),
+      el("div", { classe: "enorme" }, dias === 0 ? "Hoje" : String(dias), dias > 0 && el("small", {}, dias === 1 ? "dia" : "dias")),
+      el("p", {}, i.texto));
+  }
+
+  function widgetTempo(h) {
+    const { de } = L.periodo("semana", h);
+    const t = L.tempoDaSemana(dados.tempos, h);
+    const dias = Array.from({ length: 7 }, (_, n) => {
+      const d = L.somarDias(de, n);
+      return { d, m: t.lista.filter((x) => x.data === d).reduce((s, x) => s + x.minutos, 0) };
+    });
+    const maximo = Math.max(60, ...dias.map((x) => x.m));
+    return bloco("w-tempo", { onclick: abrirTempo, "aria-label": `Tempo desta semana: ${L.formatarMinutos(t.total)}. Registar tempo` },
+      el("div", { classe: "w-topo" }, el("i", { classe: "simbolo" }, icone("relogio")), el("i", { classe: "mais-pequeno" }, icone("mais"))),
+      el("strong", { classe: "grande" }, L.formatarMinutos(t.total)),
+      el("div", { classe: "colunas" }, dias.map(({ d, m }, n) => {
+        const c = el("b");
+        c.style.height = m / maximo * 100 + "%";
+        return el("div", { classe: (d === h ? "agora" : "") + (m ? " com" : "") }, el("span", {}, c), el("small", {}, "STQQSSD"[n]));
+      })));
+  }
+
+  function widgetMetas() {
+    return el("section", { classe: "widget w-metas", "aria-label": "Metas" }, porOrdem(dados.metas).map((m) => {
+      const p = L.progressoMeta(itensDe(m.id));
+      return el("a", { href: "#/metas/" + encodeURIComponent(m.id), classe: corDaMeta(m), "aria-label": `${m.nome}: ${L.percentagem(p)}%` },
+        el("i", {}, aneis([{ chave: "meta" + m.id, fraccao: p, cor: "var(--cor)" }], { tamanho: 56, grossura: 4, nome: "" }), icone(simboloDaMeta(m))),
+        el("strong", {}, L.percentagem(p) + "%"));
+    }));
+  }
+
+  // Folha que sobe de baixo: escolher a meta e tocar no tempo.
+  function abrirTempo() {
+    const h = diaActivo();
+    const t = L.tempoDaSemana(dados.tempos, h);
+    const plano = L.minutosPlaneados(dados.horasPlaneadas, h);
+    const metas = porOrdem(dados.metas);
+    if (!metas.length) return;
+    if (!metas.some((m) => m.id === metaDoTempo)) metaDoTempo = (metas.find((m) => plano[m.id] > 0) || metas[0]).id;
+    const ultimo = t.lista.slice().sort((a, b) => (a.registadoEm || 0) - (b.registadoEm || 0)).pop();
+    const registar = async (minutos) => {
+      fecharJanela();
+      await gravar(() => BD.guardar("tempos", { id: novoId(), metaId: metaDoTempo, data: h, minutos, registadoEm: Date.now() }), `+ ${L.formatarMinutos(minutos)}`);
+    };
+    const escolhas = el("div", { classe: "escolher-meta", role: "group", "aria-label": "Meta" }, metas.map((m) => {
+      const b = el("button", { type: "button", classe: corDaMeta(m), "aria-pressed": String(m.id === metaDoTempo), onclick: () => {
+        metaDoTempo = m.id;
+        for (const x of escolhas.children) x.setAttribute("aria-pressed", String(x === b));
+      } }, el("i", { classe: "simbolo" }, icone(simboloDaMeta(m))), el("span", {}, m.nome),
+      el("small", {}, L.formatarMinutos(t.porMeta[m.id] || 0) + (plano[m.id] > 0 ? ` / ${L.formatarMinutos(plano[m.id])}` : "")));
+      return b;
+    }));
+    abrirJanela(
+      el("div", { classe: "folha-topo" }, el("h2", { id: "janela-titulo" }, "Tempo"),
+        el("button", { type: "button", classe: "redondo cinza", "aria-label": "Fechar", onclick: fecharJanela }, icone("fechar"))),
+      escolhas,
+      el("div", { classe: "tempos" }, [15, 30, 60].map((m) => el("button", { type: "button", onclick: () => registar(m) }, el("strong", {}, String(m)), el("small", {}, "min")))),
+      ultimo && el("button", { type: "button", classe: "apagar", onclick: () => confirmar("Apagar o último registo?",
+        `${L.formatarMinutos(ultimo.minutos)} em "${dados.metas.find((m) => m.id === ultimo.metaId).nome}".`, "Apagar",
+        () => gravar(() => BD.apagar("tempos", ultimo.id), "Apagado")) }, "Apagar o último registo"));
+  }
+
+
+  function ecraMeta(id) {
+    const m = dados.metas.find((x) => x.id === id);
+    if (!m) { location.replace("#/metas"); return []; }
+    const h = diaActivo();
+    const itens = L.ordenarItens(itensDe(id));
+    const p = L.progressoMeta(itens);
+    const bloco = (titulo, lista, vazio, botao, tipo) => el("section", { classe: "widget" },
+      el("h2", {}, titulo),
+      lista.length ? listaItens(tipo + id, lista, h) : el("p", { classe: "nota" }, vazio),
+      el("button", { type: "button", classe: "acrescentar", onclick: () => editarItem(m, null, tipo) }, icone("mais"), botao));
+    return [
+      cabecalho("Meta", "#/metas"),
+      el("article", { classe: "widget detalhe " + corDaMeta(m) },
+        el("div", { classe: "faixa" }, el("i", { classe: "simbolo" }, icone(simboloDaMeta(m))), el("h2", {}, m.nome),
+          el("button", { type: "button", classe: "botao-icone", "aria-label": "Editar meta", onclick: () => editarMeta(m) }, icone("editar"))),
+        el("div", { classe: "corpo" },
+          el("div", { classe: "linha" }, etiquetaEstado(estadoDe(m)), el("span", { classe: "nota" }, `Prazo: ${L.formatarData(m.prazo)}`)),
+          el("div", { classe: "linha progresso" }, barra(p, "Progresso de " + m.nome), el("strong", {}, L.percentagem(p) + "%")),
+          el("p", { classe: "nota" }, `${L.AREAS[m.area]}. Vale ${Math.round(m.peso / dados.metas.reduce((s, x) => s + x.peso, 0) * 100)}% do teu ano.`))),
+      bloco("Marcos", itens.filter((i) => i.tipo === "marco"), "Ainda sem marcos.", "Novo marco", "marco"),
+      bloco("Actividades", itens.filter((i) => i.tipo !== "marco"), "Ainda sem actividades.", "Nova actividade", "diaria"),
+    ];
+  }
+
+  /* ---------- Mês ---------- */
+
+  const mesActual = () => diaActivo().slice(0, 7);
+  const nomeDoMes = (id) => L.MESES_COMPLETOS[Number(id.slice(5)) - 1];
+  const lerMes = (id) => dados.meses.find((m) => m.id === id) || L.mesVazio(id);
+
+  // Guarda sozinho pouco depois de parares de escrever, sem redesenhar o ecrã.
+  function alterarMes(mes) {
+    dados.meses = dados.meses.filter((m) => m.id !== mes.id).concat(mes);
+    mesPorGuardar = mes;
+    clearTimeout(relogioMes);
+    relogioMes = setTimeout(() => guardarMesPendente().catch(() => avisar("Não foi possível guardar. Tenta outra vez.")), 400);
+  }
+  async function guardarMesPendente() {
+    clearTimeout(relogioMes);
+    const mes = mesPorGuardar;
+    if (!mes) return;
+    mesPorGuardar = null;
+    try { await BD.guardar("meses", mes); }
+    catch (e) { mesPorGuardar = mesPorGuardar || mes; throw e; }
+  }
+
+  function ecraMes() {
+    if (!dados.definicoes) return ecraVazio("Mês");
+    const id = mesVisto || mesActual();
+    const mes = lerMes(id);
+    const { inicio, fim } = dados.definicoes;
+    const primeiro = id + "-01", ultimo = L.fimDoMes(primeiro);
+    const seguinte = L.somarDias(ultimo, 1).slice(0, 7);
+    const ir = (novo) => { mesVisto = novo; desenhar(); window.scrollTo(0, 0); };
+    const blocoArea = ([area, nome]) => el("section", { classe: "widget bloco area-" + area },
+      el("h2", {}, nome),
+      el("ul", {}, mes.blocos[area].map((linha, n) => {
+        const caixa = el("input", { type: "checkbox", checked: linha.feito, disabled: !linha.texto.trim(), "aria-label": `${nome}, linha ${n + 1} feita`,
+          onchange: () => { linha.feito = caixa.checked; li.classList.toggle("feito", linha.feito); alterarMes(mes); } });
+        const texto = el("input", { type: "text", valor: linha.texto, maxlength: 80, autocomplete: "off", enterkeyhint: "next", "aria-label": `${nome}, linha ${n + 1}`,
+          oninput: () => {
+            linha.texto = texto.value;
+            caixa.disabled = !linha.texto.trim();
+            if (caixa.disabled) { linha.feito = caixa.checked = false; li.classList.remove("feito"); }
+            alterarMes(mes);
+          },
+          onkeydown: (e) => {
+            if (e.key !== "Enter") return;
+            const proxima = li.nextElementSibling;
+            if (proxima) proxima.querySelector("input[type=text]").focus(); else texto.blur();
+          } });
+        const li = el("li", { classe: linha.feito ? "feito" : "" }, el("label", {}, caixa), texto);
+        return li;
+      })));
+    const pergunta = (chave, rotulo) => {
+      const t = el("textarea", { rows: 3, maxlength: 1000, oninput: () => { mes.revisao[chave] = t.value; alterarMes(mes); } });
+      t.value = mes.revisao[chave];
+      return campo(rotulo, t);
+    };
+    return [
+      cabecalho("Mês"),
+      el("section", { classe: "periodo" }, el("div", { classe: "linha" },
+        el("button", { type: "button", classe: "botao-icone", "aria-label": "Mês anterior", disabled: primeiro <= inicio,
+          onclick: () => ir(L.somarDias(primeiro, -1).slice(0, 7)) }, icone("voltar")),
+        el("div", { classe: "periodo-nome" }, el("strong", {}, `${nomeDoMes(id)} de ${id.slice(0, 4)}`), el("small", {}, "Não conta para a percentagem")),
+        el("button", { type: "button", classe: "botao-icone virado", "aria-label": "Mês seguinte", disabled: ultimo >= fim, onclick: () => ir(seguinte) }, icone("voltar")))),
+      el("div", { classe: "caderno" }, Object.entries(L.AREAS).map(blocoArea)),
+      ultimo < fim && el("button", { type: "button", classe: "capsula largo", onclick: async () => {
+        const r = L.copiarPorFazer(mes, lerMes(seguinte));
+        if (!r.copiadas && !r.semEspaco) { avisar("Não há nada novo para copiar."); return; }
+        await gravar(() => BD.guardar("meses", r.mes), `${r.copiadas} ${r.copiadas === 1 ? "copiada" : "copiadas"} para ${nomeDoMes(seguinte)}.` +
+          (r.semEspaco ? ` ${r.semEspaco} não ${r.semEspaco === 1 ? "coube" : "couberam"}.` : ""));
+      } }, `Copiar o que ficou por fazer para ${nomeDoMes(seguinte)}`),
+      el("section", { classe: "widget revisao" }, el("h2", {}, "Revisão do mês"),
+        pergunta("bem", "O que correu bem"), pergunta("ajustar", "O que ajustar"), pergunta("foco", "Foco do próximo mês")),
+    ];
+  }
+
+  function ecraGraficos() {
+    const opcao = (nome, exemplo) => el("button", { type: "button", "aria-pressed": String(graficosExemplo === exemplo),
+      onclick: () => { graficosExemplo = exemplo; desenhar(); } }, nome);
+    const largura = Math.min(document.documentElement.clientWidth, 720) - 64;
+    const fonte = graficosExemplo ? Exemplo : { dados, hoje: diaActivo() };
+    return [
+      cabecalho("Gráficos"),
+      el("div", { classe: "escolha", role: "group", "aria-label": "Dados a mostrar" }, opcao("Os meus dados", false), opcao("Exemplo", true)),
+      graficosExemplo && el("p", { classe: "efeito" }, `Dados inventados, como se hoje fosse ${L.formatarData(Exemplo.hoje)}. Não se misturam com os teus.`),
+      !graficosExemplo && !(dados.definicoes && dados.metas.length)
+        ? el("section", { classe: "vazio" }, el("p", {}, "Importa as tuas metas para veres os teus gráficos."))
+        : Graficos.painel(fonte.dados, fonte.hoje, largura),
+    ];
+  }
+
+  // No iPhone abre o menu de partilha; no computador descarrega o ficheiro.
+  // Devolve false se a partilha for cancelada.
+  async function entregarFicheiro(ficheiro) {
+    if (navigator.maxTouchPoints > 0 && navigator.canShare && navigator.canShare({ files: [ficheiro] })) {
+      try { await navigator.share({ files: [ficheiro] }); return true; }
+      catch (e) { if (e.name === "AbortError") return false; }
+    }
+    const url = URL.createObjectURL(ficheiro);
+    const a = el("a", { href: url, download: ficheiro.name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return true;
+  }
+
+  const enviarParaCalendario = () =>
+    entregarFicheiro(new File([L.calendario(dados.metas, dados.itens, new Date())], "metas-2027.ics", { type: "text/calendar" }));
+
+  async function exportar() {
+    const conteudo = JSON.stringify(L.dadosParaExportar(dados), null, 2);
+    const entregue = await entregarFicheiro(new File([conteudo], `metas-2027-${hoje()}.json`, { type: "application/json" }));
+    if (entregue) await gravar(() => BD.guardarCopia(hoje()), "Cópia criada. Guarda-a fora do telefone.");
+  }
+
+  function mudarTema(tema) {
+    document.documentElement.dataset.tema = tema;
+    document.querySelector("meta[name=theme-color]").content = tema === "escuro" ? "#000000" : "#f1f1f3";
+    try { localStorage.setItem("metas-tema", tema); } catch { /* fica só até fechar */ }
+    desenhar();
+  }
+
+  function ecraDefinicoes() {
+    const tema = document.documentElement.dataset.tema;
+    const opcaoTema = (nome, valor) =>
+      el("button", { type: "button", "aria-pressed": String(tema === valor), onclick: () => mudarTema(valor) }, nome);
+    // O botão desaparece uma semana depois do arranque, para não apagar registos a sério.
+    const testes = dados.definicoes && hoje() <= L.somarDias(dados.definicoes.inicio, 7);
+    return [
+      cabecalho("Definições", "#/hoje"),
+      el("section", { classe: "widget" }, el("h2", {}, "Aspecto"),
+        el("div", { classe: "escolha", role: "group", "aria-label": "Aspecto" }, opcaoTema("Claro", "claro"), opcaoTema("Escuro", "escuro"))),
+      dados.definicoes && el("section", { classe: "widget" }, el("h2", {}, "Exportar dados"),
+        el("p", {}, "Guarda uma cópia de tudo num ficheiro JSON. Se apagares a app, é a única forma de recuperar os dados."),
+        dados.ultimaCopia && el("p", { classe: "nota" }, `Última cópia: ${L.formatarData(dados.ultimaCopia)}.`),
+        el("button", { type: "button", classe: "principal", onclick: exportar }, "Exportar")),
+      el("section", { classe: "widget" }, el("h2", {}, "Importar dados"),
+        el("p", {}, "Carrega um ficheiro JSON. Substitui tudo o que está na app."), botaoImportar()),
+      dados.definicoes && el("section", { classe: "widget" }, el("h2", {}, "Avisos no Calendário"),
+        el("p", {}, "Cria um ficheiro com o que está por fazer. O Calendário avisa às 9h do dia e, nos marcos, também na véspera."),
+        el("p", { classe: "nota" }, "Guarda-o num calendário só para isto. Se mudares prazos, apaga esse calendário e repete."),
+        el("button", { type: "button", onclick: enviarParaCalendario }, "Passar para o Calendário")),
+      testes && el("section", { classe: "widget" }, el("h2", {}, "Limpar testes"),
+        el("p", {}, "Tira todas as confirmações e tempos registados. As metas, marcos e actividades ficam."),
+        el("button", { type: "button", classe: "perigo", onclick: () => confirmar("Limpar testes?",
+          "Todas as confirmações e tempos registados até agora serão apagados, e as caixas do Mês ficam por marcar. Não dá para desfazer.", "Limpar",
+          () => gravar(() => BD.substituirTudo(L.limparTestes(dados)), "Testes limpos.")) }, "Limpar testes")),
+      dados.definicoes && el("section", { classe: "widget" }, el("h2", {}, "Apagar tudo"),
+        el("p", {}, "Apaga todos os dados deste aparelho. Exporta primeiro."),
+        el("button", { type: "button", classe: "perigo", onclick: () => confirmar("Apagar tudo?",
+          `Metas, actividades, tempos e meses serão apagados deste aparelho. ${dados.ultimaCopia ? `A última cópia é de ${L.formatarData(dados.ultimaCopia)}.` : "Ainda não fizeste nenhuma cópia."} Não dá para desfazer.`,
+          "Apagar tudo", () => gravar(BD.apagarTudo, "Tudo apagado.")) }, "Apagar tudo")),
+    ];
+  }
+
+  /* ---------- Navegação ---------- */
+
+  // Muda o ecrã com uma transição suave, onde o browser a souber fazer.
+  function transitar(mudar) {
+    const fazer = () => { if (mudar) mudar(); desenhar(); };
+    if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(fazer);
+    else fazer();
+  }
+
+  function desenhar() {
+    const [, ecra = "hoje", id] = location.hash.split("/");
+    Graficos.esconderDica();
+    const foco = document.activeElement && document.activeElement.id;
+    const conteudo =
+      ecra === "hoje" ? ecraHoje()
+      : ecra === "mes" ? ecraMes()
+      : ecra === "graficos" ? ecraGraficos()
+      : ecra === "definicoes" ? ecraDefinicoes()
+      : id ? ecraMeta(decodeURIComponent(id)) : ecraMetas();
+    $("ecra").replaceChildren(...conteudo.flat(2).filter(Boolean));
+    if (foco && foco.startsWith("item-") && $(foco)) $(foco).focus({ preventScroll: true });
+
+    if (ecra === "hoje") $("ecra").dataset.dia = "sim"; else delete $("ecra").dataset.dia;
+
+    const metaAberta = ecra === "metas" && id && dados.metas.find((m) => m.id === decodeURIComponent(id));
+    $("novo").hidden = !dados.definicoes || !dados.metas.length || ecra === "definicoes";
+    $("novo").onclick = () => editarItem(metaAberta || null, null);
+    $("navegacao").replaceChildren(...[["hoje", "Hoje"], ["metas", "Metas"], ["mes", "Mês"], ["graficos", "Gráficos"]].map(([k, nome]) =>
+      el("a", { href: "#/" + k, "aria-current": k === ecra ? "page" : null }, icone(k), nome)));
+  }
+
+  window.addEventListener("hashchange", () => {
+    if ($("janela").open) fecharJanela();
+    dataVista = null;
+    mesVisto = null;
+    listaAberta = feitasAbertas = false;
+    transitar(() => window.scrollTo(0, 0));
+  });
+  let larguraAnterior = window.innerWidth;
+  window.addEventListener("resize", () => {
+    if (window.innerWidth === larguraAnterior) return;
+    larguraAnterior = window.innerWidth;
+    if (dados && location.hash.startsWith("#/graficos")) desenhar();
+  });
+  // Ao voltar à app noutro dia, os prazos têm de estar certos.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { guardarMesPendente().catch(() => {}); return; }
+    const aEscrever = document.activeElement && document.activeElement.matches("input, textarea, select");
+    if (dados && !$("janela").open && !aEscrever) desenhar();
+  });
+  window.addEventListener("pagehide", () => { guardarMesPendente().catch(() => {}); });
+  $("ficheiro").addEventListener("change", (ev) => {
+    const f = ev.target.files[0];
+    ev.target.value = "";
+    if (f) importar(f);
+  });
+
+  // Sem isto, o Safari não mostra o estado "premido" dos botões.
+  document.addEventListener("touchstart", () => {}, { passive: true });
+  $("novo").append(icone("mais"));
+
+  // Só existe quando a app está publicada; por duplo clique não é preciso.
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(console.error);
+
+  BD.lerTudo().then(async (d) => {
+    // Quem já tinha dados antes de existir a exportação conta os 30 dias a partir de hoje.
+    if (d.definicoes && !d.ultimaCopia) { await BD.guardarCopia(hoje()); d.ultimaCopia = hoje(); }
+    dados = d;
+    desenhar();
+  }).catch((e) => {
+    console.error(e);
+    $("ecra").textContent = "Não foi possível abrir os dados guardados neste aparelho.";
+  });
+})();
