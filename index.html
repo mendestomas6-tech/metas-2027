@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f1f1f3">
+  <meta name="theme-color" content="#dce9fa">
   <title>Metas 2027</title>
   <script>
     // Claro por defeito. O escuro só entra se for escolhido nas Definições.
-    try { if (localStorage.getItem("metas-tema") === "escuro") { document.documentElement.dataset.tema = "escuro"; document.querySelector("meta[name=theme-color]").content = "#000000"; } } catch {}
+    try { if (localStorage.getItem("metas-tema") === "escuro") { document.documentElement.dataset.tema = "escuro"; document.querySelector("meta[name=theme-color]").content = "#101c31"; } } catch {}
   </script>
   <meta name="description" content="Acompanha as tuas metas do ano.">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="css/hoje.css">
 </head>
 <body>
+  <header id="topo"></header>
   <main id="ecra" tabindex="-1"></main>
   <div id="barra">
     <nav id="navegacao" aria-label="Ecrãs"></nav>
@@ -33,6 +34,7 @@
   <script src="js/logica.js"></script>
   <script src="js/bd.js"></script>
   <script src="js/elementos.js"></script>
+  <script src="js/cenas.js"></script>
   <script src="js/graficos.js"></script>
   <script src="js/exemplo.js"></script>
   <script src="js/app.js"></script>

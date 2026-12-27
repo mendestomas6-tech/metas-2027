@@ -181,6 +181,22 @@
     return { inicio, fim, dias };
   }
 
+  // Fracção de cada conjunto de itens que já devia estar feita. O que acaba hoje ainda não conta.
+  function progressoPrevisto(itens, hoje) {
+    return progressoMeta(itens.map((i) => ({ pontos: i.pontos, feito: i.prazo < hoje })));
+  }
+  // O mesmo para o ano inteiro, com o peso de cada meta.
+  const previstoGlobal = (metas, itens, hoje) =>
+    progressoGlobal(metas, itens.map((i) => ({ metaId: i.metaId, pontos: i.pontos, feito: i.prazo < hoje })));
+
+  // Minutos das últimas semanas (segunda a domingo), da mais antiga para a actual.
+  function tempoPorSemana(tempos, hoje, quantas) {
+    return Array.from({ length: quantas }, (_, n) => {
+      const { de, ate } = periodo("semana", somarDias(hoje, (n - quantas + 1) * 7));
+      return { de, ate, minutos: tempos.reduce((s, t) => s + (t.data >= de && t.data <= ate ? t.minutos : 0), 0) };
+    });
+  }
+
   // Minutos registados em cada meta desde o início do ano.
   function minutosPorMeta(tempos) {
     const soma = {};
@@ -289,11 +305,11 @@
   /* ---------- Cópia de segurança ---------- */
 
   function dadosParaExportar(d) {
-    return {
+    return Object.assign({
       formato: FORMATO, versao: VERSAO,
       definicoes: d.definicoes, metas: d.metas, itens: d.itens, emEspera: d.emEspera,
       horasPlaneadas: d.horasPlaneadas, tempos: d.tempos, meses: d.meses,
-    };
+    }, d.perfil ? { perfil: d.perfil } : {});
   }
 
   const precisaDeCopia = (ultima, hoje) => !!ultima && diasEntre(ultima, hoje) > 30;
@@ -425,6 +441,9 @@
         if (!certo) erro(`A página do mês ${m.id} está errada.`);
       }
     }
+    if (d.perfil !== undefined && !(objecto(d.perfil) && typeof d.perfil.nome === "string" && d.perfil.nome.length <= 40 &&
+        (d.perfil.foto === null || (typeof d.perfil.foto === "string" && d.perfil.foto.length < 500000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(d.perfil.foto)))))
+      erro("O perfil está errado.");
     if (d.horasPlaneadas !== undefined && !(Array.isArray(d.horasPlaneadas) &&
         d.horasPlaneadas.every((h) => objecto(h) && Array.isArray(h.meses) && objecto(h.minutos))))
       erro("A tabela de horas por semana está errada.");
@@ -436,7 +455,7 @@
     dataValida, hojeEmLuanda, somarDias, diasEntre, fimDaSemana, fimDoMes, ajustarPrazo,
     formatarData, descreverPrazo,
     estaAtrasado, progressoMeta, progressoGlobal, percentagem, estadoMeta, ordenarItens, proximaAccao, ordenarMetas,
-    evolucao, itensPorMes, diasActivos, minutosPorMeta,
+    evolucao, itensPorMes, diasActivos, minutosPorMeta, progressoPrevisto, previstoGlobal, tempoPorSemana,
     VISTAS, MESES_COMPLETOS, periodo, itensDoPeriodo, tempoDaSemana, minutosPlaneados, formatarMinutos, diasComMovimento,
     mesVazio, copiarPorFazer, dadosParaExportar, precisaDeCopia,
     PONTOS_DA_SERIE, datasDaSerie, formatarPontos, calendario,

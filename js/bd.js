@@ -47,13 +47,14 @@ const BD = (function () {
       pedido.onsuccess = () => resolver(pedido.result);
       pedido.onerror = () => falhar(pedido.error);
     });
-    const [metas, itens, emEspera, tempos, meses, definicoes, horasPlaneadas, ultimaCopia] = await Promise.all([
+    const [metas, itens, emEspera, tempos, meses, definicoes, horasPlaneadas, ultimaCopia, perfil] = await Promise.all([
       ...LISTAS.map((nome) => ler(t.objectStore(nome).getAll())),
       ler(t.objectStore("geral").get("definicoes")),
       ler(t.objectStore("geral").get("horasPlaneadas")),
       ler(t.objectStore("geral").get("ultimaCopia")),
+      ler(t.objectStore("geral").get("perfil")),
     ]);
-    return { metas, itens, emEspera, tempos, meses, definicoes, horasPlaneadas: horasPlaneadas || [], ultimaCopia: ultimaCopia || null };
+    return { metas, itens, emEspera, tempos, meses, definicoes, horasPlaneadas: horasPlaneadas || [], ultimaCopia: ultimaCopia || null, perfil: perfil || null };
   }
 
   function substituirTudo(dados) {
@@ -64,10 +65,13 @@ const BD = (function () {
       }
       lista("geral").put(dados.definicoes, "definicoes");
       lista("geral").put(dados.horasPlaneadas || [], "horasPlaneadas");
+      // Um ficheiro sem perfil não apaga o que já está no aparelho.
+      if (dados.perfil) lista("geral").put(dados.perfil, "perfil");
     });
   }
 
   const guardarCopia = (data) => alterar(["geral"], (lista) => lista("geral").put(data, "ultimaCopia"));
+  const guardarPerfil = (perfil) => alterar(["geral"], (lista) => lista("geral").put(perfil, "perfil"));
   const apagarTudo = () => alterar([...LISTAS, "geral"], (lista) => {
     for (const nome of [...LISTAS, "geral"]) lista(nome).clear();
   });
@@ -87,5 +91,5 @@ const BD = (function () {
     });
   }
 
-  return { lerTudo, substituirTudo, guardarCopia, apagarTudo, guardar, guardarVarios, apagar, apagarVarios, apagarMeta };
+  return { lerTudo, substituirTudo, guardarCopia, guardarPerfil, apagarTudo, guardar, guardarVarios, apagar, apagarVarios, apagarMeta };
 })();
