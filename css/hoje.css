@@ -232,8 +232,11 @@ dialog.a-fechar::backdrop { animation: none; opacity: 0; transition: opacity .23
 @keyframes subir { from { transform: translateY(60%); opacity: .3; } }
 @keyframes escurecer { from { opacity: 0; } }
 @media (max-width: 600px) {
-  dialog { width: 100%; max-width: 100%; margin: auto 0 var(--teclado, 0px); max-height: calc(86vh - var(--teclado, 0px)); border-radius: 36px 36px 0 0; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+  dialog { width: 100%; max-width: 100%; margin: auto 0 0; max-height: 88vh; max-height: calc(100dvh - 60px - env(safe-area-inset-top)); border-radius: 36px 36px 0 0; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
 }
+.com-teclado { top: calc(var(--vista-topo) + 8px); bottom: auto; margin-top: 0; margin-bottom: 0; max-height: calc(var(--vista-altura) - 16px); border-radius: 30px; padding-bottom: 16px; }
+.com-teclado .dica-voz { display: none; }
+.com-teclado h2 { margin-bottom: 8px; }
 .folha-topo { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .folha-topo h2 { margin: 0; font-size: 24px; font-weight: 600; }
 .escolher-meta { display: grid; margin-bottom: 16px; }
@@ -282,7 +285,7 @@ button.opcao:active, .quem:active { opacity: .5; transform: none; }
 .rodape { margin: 18px 0 0; text-align: center; font-size: 14px; }
 
 /* Falar, organizar e Claude */
-.dica-voz { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; color: var(--suave); font-size: 15px; line-height: 1.3; }
+.dica-voz { display: flex; align-items: center; gap: 12px; width: 100%; margin-bottom: 12px; padding: 0; border-radius: 0; background: none; color: var(--suave); font-size: 15px; font-weight: 400; line-height: 1.3; text-align: left; }
 .dica-voz .icone { box-sizing: content-box; width: 22px; height: 22px; flex: none; padding: 10px; border-radius: 50%; background: var(--f-azul); color: var(--t-azul); }
 dialog textarea { display: block; width: 100%; min-height: 0; padding: 12px 14px; font: inherit; line-height: 1.35; color: inherit; background: var(--w-cinza); border: 1.5px solid transparent; border-radius: 20px; resize: none; }
 dialog textarea:focus { outline: 0; border-color: var(--accao); }
@@ -317,8 +320,38 @@ main > .analise { margin: 10px 0; }
 .analise i.bom { background: var(--f-verde); color: var(--t-verde); }
 .com-claude { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; margin-top: 10px; }
 .com-claude .icone { width: 19px; height: 19px; }
-dialog:has(.propostas) .botoes { position: sticky; bottom: calc(-20px - env(safe-area-inset-bottom)); margin: 8px -20px calc(-20px - env(safe-area-inset-bottom)); padding: 14px 20px calc(20px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--w-cartao) 12px); }
+dialog:is(:has(.propostas), .com-teclado) .botoes { position: sticky; bottom: calc(-20px - env(safe-area-inset-bottom)); margin: 8px -20px calc(-20px - env(safe-area-inset-bottom)); padding: 14px 20px calc(20px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--w-cartao) 12px); }
 @media (max-width: 359px) {
   .proposta-campos { grid-template-columns: 1fr; }
   .botoes button { padding: 0 8px; }
 }
+.mudanca { display: flex; align-items: center; gap: 12px; }
+.mudanca i { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: 50%; background: var(--f-azul); color: var(--t-azul); }
+.mudanca i .icone { width: 20px; height: 20px; }
+.mudanca.feito i { background: var(--f-verde); color: var(--t-verde); }
+.mudanca div { flex: 1; min-width: 0; line-height: 1.3; overflow-wrap: anywhere; }
+.propostas .mudanca small { margin: 0; font-size: 14px; }
+.mudanca strong { display: block; font-weight: 600; }
+.mudanca span { display: block; font-size: 15px; color: var(--suave); }
+.propostas .redondo { flex: none; background: none; }
+.propostas .mudanca.apagar { background: var(--f-coral); }
+.apagar.mudanca i { background: var(--w-coral); color: #fff; }
+.mudanca.apagar small { color: var(--t-coral); font-weight: 600; }
+.duvidas p { padding: 8px 0; border-top: 1px solid var(--linha); overflow-wrap: anywhere; }
+.duvidas summary { color: var(--t-coral); }
+.colar { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 56px; margin: 14px 0 12px; border-radius: 28px; background: var(--w-azul); color: #fff; }
+.interruptor { display: flex; align-items: center; gap: 12px; min-height: 56px; margin-top: 10px; }
+.interruptor span { flex: 1; line-height: 1.3; }
+.interruptor input { -webkit-appearance: none; appearance: none; position: relative; width: 52px; height: 32px; flex: none; margin: 0; border-radius: 16px; background: var(--w-vazio); transition: background .2s; }
+.interruptor input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 28px; height: 28px; border-radius: 50%; background: #fff; box-shadow: 0 2px 5px rgb(0 0 0 / .2); transition: transform .2s; }
+.interruptor input:checked { background: var(--w-verde); }
+.interruptor input:checked::after { transform: translateX(20px); }
+
+/* Campos iguais no iPhone e no computador: sem isto, o iPhone desenha os seus e as datas saem para fora. */
+:is(.campo, .propostas) :is(input, select) { -webkit-appearance: none; appearance: none; display: block; max-width: 100%; margin: 0; text-align: left; }
+:is(.campo, .propostas) select { padding-right: 34px; text-overflow: ellipsis; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2388888e' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 18px; }
+input::-webkit-date-and-time-value { min-height: 1.4em; margin: 0; text-align: left; }
+.proposta-campos > * { min-width: 0; }
+button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+.botoes button:has(+ .perigo) { flex: 0 1 auto; padding: 0 clamp(10px, 5.6vw - 8px, 22px); }
+.botoes .perigo { white-space: nowrap; }

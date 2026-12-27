@@ -108,13 +108,38 @@
       if (e.target.closest("form button") && !e.target.closest(".botoes")) porGravar = true;
     });
     j.addEventListener("cancel", (e) => { if (e.target !== j) return; e.preventDefault(); sairDaJanela(); });
-    // Com o teclado aberto, a janela sobe para os botões ficarem à vista.
+    /* Com o teclado aberto, a janela passa a caber na parte do ecrã que se vê.
+       Usa só as medidas da parte visível, porque no iPhone as do ecrã inteiro mudam com o teclado. */
     const vista = window.visualViewport;
-    const acimaDoTeclado = () => {
-      const tapado = Math.max(0, window.innerHeight - vista.height - vista.offsetTop);
-      j.style.setProperty("--teclado", (vista.scale === 1 && tapado > 80 ? tapado : 0) + "px");
+    const alturas = new Map(); // a maior altura vista em cada largura, ou seja, sem teclado
+    // Com o teclado aberto, tocar num botão tira o cursor do texto: a janela só volta ao lugar depois de o teclado fechar,
+    // senão fugia debaixo do dedo e o toque perdia-se.
+    const medir = (fechou) => {
+      const largura = window.innerWidth;
+      alturas.set(largura, Math.max(alturas.get(largura) || 0, window.innerHeight, vista.height));
+      const f = document.activeElement;
+      const aEscrever = f && f.matches("textarea, input:not([type=date], [type=checkbox], [type=file])");
+      const aberto = (!!aEscrever || (fechou !== true && j.classList.contains("com-teclado"))) && vista.scale < 1.05 && alturas.get(largura) - vista.height > 120;
+      j.classList.toggle("com-teclado", aberto);
+      j.style.setProperty("--vista-topo", vista.offsetTop + "px");
+      j.style.setProperty("--vista-altura", vista.height + "px");
     };
-    if (vista) for (const tipo of ["resize", "scroll"]) vista.addEventListener(tipo, acimaDoTeclado);
+    // Falha conhecida das apps instaladas no iPhone: depois do teclado, o ecrã fica mais baixo do que devia.
+    const endireitar = () => {
+      if (j.open || !navigator.standalone || window.innerHeight >= (alturas.get(window.innerWidth) || 0) - 4) return;
+      const y = window.scrollY;
+      document.body.style.display = "none";
+      void document.body.offsetHeight;
+      document.body.style.display = "";
+      window.scrollTo(0, y);
+    };
+    if (vista) {
+      for (const tipo of ["resize", "scroll"]) vista.addEventListener(tipo, medir);
+      document.addEventListener("focusin", medir);
+      document.addEventListener("focusout", () => { setTimeout(() => { medir(true); endireitar(); }, 700); });
+      j.addEventListener("close", () => setTimeout(() => { medir(true); endireitar(); }, 350));
+      medir();
+    }
     for (const tipo of ["input", "change"]) j.addEventListener(tipo, () => { porGravar = true; });
   }
 
@@ -324,42 +349,78 @@
   const areaTexto = (valor, exemplo, linhas) =>
     el("textarea", { rows: linhas, maxlength: 8000, placeholder: exemplo, "aria-labelledby": "janela-titulo", valor });
 
-  // O "+" abre aqui. O teclado do iPhone já traz o microfone, por isso basta pôr o cursor no texto.
+  let ultimaTroca = null; // para anular, enquanto a app estiver aberta
+
+  // O "+" abre aqui. O microfone é o do teclado do iPhone; tocar nele põe o cursor no texto.
   function adicionar(meta, inicial = "") {
     const texto = areaTexto(inicial, "Ex.: ligar ao João amanhã e rever o capítulo 3 até sexta", 4);
     const atalho = (simbolo, nome, accao) => el("button", { type: "button", onclick: accao }, icone(simbolo), nome);
     formulario("O que tens para fazer?", [
-      el("p", { classe: "dica-voz" }, icone("microfone"), el("span", {}, "Toca no microfone do teclado e fala. Podes dizer várias coisas seguidas.")),
+      el("button", { type: "button", classe: "dica-voz", onclick: () => texto.focus() }, icone("microfone"), el("span", {}, "Escreve, ou fala com o microfone do teclado. Podes dizer várias coisas seguidas.")),
       texto,
       el("div", { classe: "atalhos" },
-        atalho("enviar", "Pedir ao Claude", () => (texto.value.trim() ? pedirAoClaude(Organizar.pedidoParaOrganizar(texto.value, contexto()), () => adicionar(meta, texto.value)) : textoLimpo(texto))),
+        atalho("enviar", "Pedir ao Claude", () => {
+          if (!textoLimpo(texto)) return;
+          const c = contexto();
+          pedirAoClaude((comLista) => Organizar.pedidoDeAlteracoes(texto.value, c, comLista), Organizar.mexeNaLista(texto.value), () => adicionar(meta, texto.value));
+        }),
         atalho("colar", "Colar resposta", () => colarResposta()),
-        atalho("editar", "Preencher à mão", () => editarItem(meta, null))),
+        atalho("editar", "Preencher à mão", () => editarItem(meta, null)),
+        ultimaTroca && atalho("limpar", "Anular a última resposta", anularTroca)),
     ], async () => {
       if (!textoLimpo(texto)) return false;
-      const resposta = Organizar.lerResposta(texto.value, contexto());
-      const tarefas = resposta ? resposta.tarefas : Organizar.organizar(texto.value, contexto());
-      if (!tarefas.length) { texto.setCustomValidity("Não encontrei nenhuma tarefa."); texto.reportValidity(); texto.setCustomValidity(""); return false; }
-      if (meta) for (const t of tarefas) t.metaId = t.metaId || meta.id;
-      confirmarTarefas(tarefas, resposta ? resposta.ignoradas : 0, () => adicionar(meta, texto.value));
+      const voltar = () => adicionar(meta, texto.value);
+      // Uma resposta do Claude colada aqui também serve.
+      const resposta = /```|^\s*(\+|(feito|data|nome|apagar) [a-z]\d[a-z])/im.test(texto.value) && Organizar.lerResposta(texto.value, contexto());
+      if (resposta) { confirmarTudo(resposta, voltar); return null; }
+      const novas = Organizar.organizar(texto.value, contexto());
+      if (!novas.length) { recusar(texto, "Não encontrei nenhuma tarefa."); return false; }
+      if (meta) for (const t of novas) t.metaId = t.metaId || meta.id;
+      confirmarTudo({ novas, alteracoes: [], duvidas: [] }, voltar);
       return null;
     }, null, "Organizar");
     porGravar = !!inicial;
-    texto.focus();
+  }
+
+  function recusar(campo, recado) {
+    campo.setCustomValidity(recado);
+    campo.reportValidity();
+    campo.setCustomValidity("");
   }
 
   const NOMES_DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
   const descreverRepeticao = (t) => (t.dias.length === 7 ? "Todos os dias" : t.dias.slice().sort((a, b) => (a || 7) - (b || 7)).map((n) => NOMES_DIAS[n]).join(", ")) + ` até ${L.formatarData(t.ate)}`;
 
-  // Nada é guardado sem passar por aqui. Tudo pode ser corrigido ou retirado.
-  function confirmarTarefas(tarefas, ignoradas, voltar) {
+  // Nada muda sem passar por aqui. Tudo pode ser corrigido ou retirado.
+  function confirmarTudo({ novas, alteracoes, duvidas }, voltar) {
     const lista = el("ul", { classe: "propostas" });
-    const vivas = new Map();
+    const vivas = new Map(), mudancas = new Map();
     const actualizar = () => {
-      $("janela-titulo").textContent = vivas.size === 1 ? "1 tarefa" : `${vivas.size} tarefas`;
-      $("janela").querySelector("[type=submit]").disabled = !vivas.size;
+      const n = vivas.size + mudancas.size, apagam = [...mudancas.values()].filter((a) => a.accao === "apagar").length;
+      $("janela-titulo").textContent = !alteracoes.length ? (n === 1 ? "1 tarefa" : `${n} tarefas`) : n === 1 ? "1 alteração" : `${n} alterações`;
+      const b = $("janela").querySelector("[type=submit]");
+      b.disabled = !n;
+      b.textContent = !alteracoes.length ? "Guardar" : apagam ? `Aplicar e apagar ${apagam}` : "Aplicar";
+      b.classList.toggle("perigo", apagam > 0);
     };
-    for (const t of tarefas) {
+    const retirar = (linha) => el("button", { type: "button", classe: "redondo", "aria-label": "Retirar esta linha", onclick: () => { vivas.delete(linha()); mudancas.delete(linha()); linha().remove(); actualizar(); } }, icone("fechar"));
+
+    // Primeiro o que apaga, para não passar despercebido.
+    const ordem = ["apagar", "feito", "data", "nome"];
+    for (const a of alteracoes.slice().sort((x, y) => ordem.indexOf(x.accao) - ordem.indexOf(y.accao))) {
+      const [simbolo, verbo, resto] = {
+        apagar: ["lixo", "Apagar", a.vezes > 1 ? `Todas as ${a.vezes} por fazer` : null],
+        feito: ["certo", "Marcar como feita", a.prazo && L.formatarData(a.prazo)],
+        data: ["hoje", "Mudar a data", a.de && `${L.formatarData(a.de)} → ${L.formatarData(a.para)}`],
+        nome: ["editar", "Mudar o nome", `→ ${a.para}`],
+      }[a.accao];
+      const linha = el("li", { classe: "mudanca " + a.accao }, el("i", {}, icone(simbolo)),
+        el("div", {}, el("small", {}, verbo), el("strong", {}, a.texto), resto && el("span", {}, resto)), retirar(() => linha));
+      mudancas.set(linha, a);
+      lista.append(linha);
+    }
+
+    for (const t of novas) {
       const texto = entradaTexto(t.texto, 160);
       texto.setAttribute("aria-label", "Tarefa");
       const meta = el("select", { required: true, "aria-label": "Meta" }, el("option", { value: "" }, "Escolhe a meta"), porOrdem(dados.metas).map((m) => el("option", { value: m.id }, m.nome)));
@@ -376,69 +437,89 @@
       const repete = t.dias.length > 0 && el("button", { type: "button", classe: "repete", onclick: () => { t.dias = []; repete.remove(); } },
         descreverRepeticao(t), icone("fechar"), el("span", { classe: "so-leitor" }, "Retirar a repetição"));
       const linha = el("li", {},
-        el("div", { classe: "proposta-topo" }, texto, el("button", { type: "button", classe: "redondo cinza", "aria-label": "Retirar esta tarefa", onclick: () => { vivas.delete(linha); linha.remove(); actualizar(); } }, icone("fechar"))),
+        el("div", { classe: "proposta-topo" }, texto, retirar(() => linha)),
         el("div", { classe: "proposta-campos" }, meta, prazo), repete, nota);
       vivas.set(linha, () => Object.assign({}, t, { texto: texto.value.trim(), metaId: meta.value, prazo: prazo.value && L.ajustarPrazo(t.dias.length ? "diaria" : t.tipo, prazo.value, dados.definicoes.fim) }));
       lista.append(linha);
     }
     formulario("Tarefas", [
-      el("p", { classe: "nota" }, "Confirma antes de guardar." + (ignoradas ? ` ${ignoradas} ${ignoradas === 1 ? "ficou de fora por vir mal escrita." : "ficaram de fora por virem mal escritas."}` : "")), lista,
+      el("p", { classe: "nota" }, "Confirma antes de guardar."), lista,
+      duvidas.length > 0 && el("details", { classe: "duvidas", open: !novas.length && !alteracoes.length }, el("summary", {}, duvidas.length === 1 ? "1 linha ficou de fora" : `${duvidas.length} linhas ficaram de fora`),
+        duvidas.map((x) => el("p", {}, x.linha.slice(0, 120), el("small", {}, x.razao)))),
       voltar && el("button", { type: "button", classe: "ligacao", onclick: voltar }, "Voltar ao texto"),
     ].filter(Boolean), async () => {
       for (const campo of lista.querySelectorAll(".proposta-topo input")) if (!textoLimpo(campo)) return false;
       const { novos, repetidas } = Organizar.paraGuardar([...vivas.values()].map((ler) => ler()), dados.itens, novoId);
-      const quantas = new Set(novos.map((i) => i.serieId || i.id)).size; // uma repetição conta como uma
       const jaHavia = repetidas ? ` ${repetidas} já ${repetidas === 1 ? "existia" : "existiam"}.` : "";
-      if (!novos.length) { avisar(jaHavia ? "Nada de novo." + jaHavia : "Não há dias entre essas datas."); return !!jaHavia; }
-      return gravar(() => BD.guardarVarios("itens", novos), (quantas === 1 ? "1 tarefa guardada." : `${quantas} tarefas guardadas.`) + jaHavia);
+      const troca = Organizar.prepararAlteracoes([...mudancas.values()], novos, dados.itens, diaActivo());
+      if (!troca.gravar.length && !troca.apagar.length) { avisar(jaHavia ? "Nada de novo." + jaHavia : "Não há dias entre essas datas."); return !!jaHavia; }
+      const criadas = new Set(novos.map((i) => i.serieId || i.id)).size; // uma repetição conta como uma
+      const n = criadas + mudancas.size;
+      const ok = await gravar(() => BD.mudarItens(troca.gravar, troca.apagar));
+      if (!ok) return false;
+      ultimaTroca = troca;
+      avisar((mudancas.size ? (n === 1 ? "1 alteração feita" : `${n} alterações feitas`) : n === 1 ? "1 tarefa guardada" : `${n} tarefas guardadas`) + (jaHavia ? "." + jaHavia : ""), ["Anular", anularTroca]);
+      return true;
     });
     actualizar();
     porGravar = true;
   }
 
-  // Mostra tudo o que vai sair do telefone. Só sai quando se toca em Enviar ou Copiar.
-  function pedirAoClaude(pedido, voltar) {
+  async function anularTroca() {
+    const troca = ultimaTroca;
+    if (!troca) return;
+    if ($("janela").open) fecharJanela();
+    const { gravar: repor, apagar } = Organizar.anular(troca, dados.itens);
+    if (await gravar(() => BD.mudarItens(repor, apagar), "Ficou como estava.")) ultimaTroca = null;
+  }
+
+  // Resume o que vai sair do telefone; "Ver" mostra tudo. Só sai com Enviar ou Copiar.
+  function pedirAoClaude(fazer, comLista, voltar) {
     const partilhar = navigator.maxTouchPoints > 0 && navigator.share;
+    const caixa = el("pre", { classe: "vai-sair" });
+    const levar = comLista !== null && el("input", { type: "checkbox", checked: comLista, onchange: () => { caixa.textContent = fazer(levar.checked); } });
+    caixa.textContent = fazer(comLista);
     const copiar = async () => {
-      try { await navigator.clipboard.writeText(pedido); } catch {
-        const caixa = $("janela").querySelector(".vai-sair");
+      try { await navigator.clipboard.writeText(caixa.textContent); } catch {
+        caixa.parentNode.open = true;
         getSelection().selectAllChildren(caixa);
         if (!document.execCommand("copy")) { avisar("Não deu para copiar. Selecciona o texto à mão."); return; }
       }
-      colarResposta("Texto copiado. Cola-o no Claude, copia a resposta e volta aqui.");
+      colarResposta("Copiado. Cola no Claude, copia a resposta e volta aqui.");
     };
     const enviar = async () => {
-      try { await navigator.share({ text: pedido }); colarResposta("Quando o Claude responder, copia a resposta e volta aqui."); }
+      try { await navigator.share({ text: caixa.textContent }); colarResposta("Copia a resposta do Claude e volta aqui."); }
       catch (e) { if (e.name !== "AbortError") copiar(); }
     };
     abrirJanela(
       el("h2", { id: "janela-titulo" }, "Enviar ao Claude"),
-      el("p", { classe: "nota" }, partilhar ? "Isto é tudo o que sai do telefone. Escolhe o Claude na lista. Se não aparecer, usa Copiar." : "Isto é tudo o que sai deste aparelho. Copia e cola no Claude."),
-      el("pre", { classe: "vai-sair", tabindex: "0" }, pedido),
+      el("p", { classe: "nota" }, partilhar ? "Escolhe o Claude na lista. Se não aparecer, usa Copiar." : "Copia e cola no Claude."),
+      !levar ? "" : el("label", { classe: "interruptor" }, el("span", {}, "Levar a minha lista", el("small", {}, "Para poder mudar o que já existe")), levar),
+      el("details", {}, el("summary", {}, "Ver tudo o que sai do telefone"), caixa),
       el("div", { classe: "botoes" },
         el("button", { type: "button", onclick: voltar || fecharJanela }, voltar ? "Voltar" : "Cancelar"),
         partilhar && el("button", { type: "button", onclick: copiar }, "Copiar"),
         el("button", { type: "button", classe: "principal", onclick: partilhar ? enviar : copiar }, partilhar ? "Enviar" : "Copiar")));
   }
 
+  // Um toque em Colar chega; a caixa de texto fica para quando o iPhone não deixar.
   function colarResposta(recado) {
-    const texto = areaTexto("", "Cola aqui a resposta do Claude", 5);
+    const texto = areaTexto("", "Ou cola aqui à mão", 3);
     const ler = () => {
       const r = Organizar.lerResposta(texto.value, contexto());
-      if (r && r.tarefas.length) { confirmarTarefas(r.tarefas, r.ignoradas, null); return true; }
-      return false;
+      if (r) confirmarTudo(r, null);
+      else recusar(texto, "Não encontrei alterações neste texto. Copia a resposta toda.");
+      return !!r;
     };
+    texto.addEventListener("paste", () => setTimeout(ler));
     formulario("Resposta do Claude", [
-      el("p", { classe: "nota" }, recado || "Copia a resposta toda no Claude e cola-a aqui."), texto,
-      navigator.clipboard && navigator.clipboard.readText && el("div", { classe: "atalhos" }, el("button", { type: "button", onclick: async () => {
-        try { texto.value = await navigator.clipboard.readText(); porGravar = false; if (!ler()) recusar(); } catch { texto.focus(); }
-      } }, icone("colar"), "Colar")),
-    ].filter(Boolean), async () => {
-      if (!textoLimpo(texto)) return false;
-      if (!ler()) { recusar(); return false; }
-      return null;
-    }, null, "Ver tarefas");
-    const recusar = () => { texto.setCustomValidity("Não encontrei tarefas neste texto. Copia a resposta toda, com o bloco de código."); texto.reportValidity(); texto.setCustomValidity(""); };
+      el("p", { classe: "nota" }, recado || "Copia a resposta do Claude e volta aqui."),
+      navigator.clipboard && navigator.clipboard.readText && el("button", { type: "button", classe: "colar", onclick: async () => {
+        try { texto.value = await navigator.clipboard.readText(); } catch { texto.focus(); return; }
+        ler();
+      } }, icone("colar"), "Colar resposta"),
+      texto,
+    ].filter(Boolean), async () => (textoLimpo(texto) && ler() ? null : false), null, "Continuar");
   }
 
   function apagarItem(item) {
@@ -1031,7 +1112,7 @@
         const conteudo = [el("i", { classe: tom }, icone(tom === "bom" ? "certo" : "alerta")), el("span", {}, texto)];
         return el("li", {}, metaId && !graficosExemplo ? el("a", { href: "#/metas/" + encodeURIComponent(metaId) }, conteudo, icone("voltar")) : el("div", {}, conteudo));
       })),
-      !graficosExemplo && el("button", { type: "button", classe: "com-claude", onclick: () => pedirAoClaude(Organizar.pedidoParaAnalisar(dados, diaActivo())) }, icone("enviar"), "Analisar com o Claude"));
+      !graficosExemplo && el("button", { type: "button", classe: "com-claude", onclick: () => pedirAoClaude(() => Organizar.pedidoDeAnalise(dados, diaActivo()), null) }, icone("enviar"), "Analisar com o Claude"));
   }
 
   // No iPhone abre o menu de partilha; no computador descarrega o ficheiro.
@@ -1116,7 +1197,7 @@
         opcao("lixo", 8, "Apagar tudo", "Exporta primeiro", { classe: "perigosa", accao: () => confirmar("Apagar tudo?",
           `Metas, actividades, tempos, meses e perfil serão apagados deste aparelho. ${dados.ultimaCopia ? `A última cópia é de ${L.formatarData(dados.ultimaCopia)}.` : "Ainda não fizeste nenhuma cópia."} Não dá para desfazer.`,
           "Apagar tudo", () => gravar(BD.apagarTudo, "Tudo apagado.")) })),
-      el("p", { classe: "nota rodape" }, "Metas 2027, versão 4", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
+      el("p", { classe: "nota rodape" }, "Metas 2027, versão 5", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
     ];
   }
 

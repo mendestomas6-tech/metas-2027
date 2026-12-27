@@ -199,74 +199,173 @@
     return { novos, repetidas };
   }
 
-  /* ---------- Ida e volta ao Claude ---------- */
+  /* ---------- Ida e volta ao Claude ----------
+     Cada tarefa e cada meta tem um código curto, tirado do seu identificador, como "k7f".
+     É por ele que uma alteração encontra a tarefa certa, sem adivinhar pelo nome. */
 
-  const FORMATO = "metas-2027-tarefas";
-  const MODELO = `{"formato":"${FORMATO}","tarefas":[{"texto":"…","meta":"nome exacto da meta","tipo":"diaria","prazo":"AAAA-MM-DD","dias":[],"ate":null}]}`;
-  const regras = (hoje, fim, metas) => [
-    `Hoje é ${hoje}. As minhas metas são:`, ...metas.map((m) => `- ${m.nome}`), "",
-    "Regras do bloco de código:", "- um só bloco, em JSON, com este formato:", MODELO,
-    '- "texto": curto, começa por um verbo no infinitivo', '- "meta": uma das metas acima, escrita igual',
-    '- "tipo": "diaria", "semanal", "mensal" ou "marco"', `- "prazo": entre ${hoje} e ${fim}`,
-    '- "dias": só se repetir, 0 é domingo e 6 é sábado; nesse caso "ate" é a última data', `- no máximo ${MAXIMO} tarefas`];
+  function codigoLongo(id) {
+    let a = 2166136261, b = 5381;
+    for (const c of String(id)) { a = Math.imul(a ^ c.codePointAt(0), 16777619) >>> 0; b = (Math.imul(b, 33) + c.codePointAt(0)) >>> 0; }
+    const letras = "abcdefghjkmnpqrstuvwxyz";
+    let s = "";
+    for (let n = 0; n < 9; n++) { const v = n < 5 ? a : b; s += n % 2 ? String(2 + (v >>> (n * 3)) % 8) : letras[(v >>> (n * 3)) % letras.length]; }
+    return s;
+  }
+  // Três caracteres chegam quase sempre; se dois códigos começarem igual, ficam mais compridos.
+  function darCodigos(ids) {
+    const longos = ids.map((id) => [id, codigoLongo(id)]);
+    return new Map(longos.map(([id, c]) => {
+      let n = 3;
+      while (n < 9 && longos.some(([outro, o]) => outro !== id && o.startsWith(c.slice(0, n)))) n++;
+      return [id, c.slice(0, n)];
+    }));
+  }
+  const acharCodigo = (codigo, ids) => {
+    const certos = ids.filter((id) => codigoLongo(id).startsWith(codigo));
+    return certos.length === 1 ? certos[0] : null;
+  };
 
-  const pedidoParaOrganizar = (texto, { metas, hoje, fim }) => [
-    "Organiza o que escrevi em tarefas curtas e claras, em português de Portugal. Junta o que for repetido e separa o que forem coisas diferentes. Não inventes tarefas.",
-    "Responde com um resumo em tópicos e, no fim, um bloco de código para eu copiar para a minha app.", "",
-    ...regras(hoje, fim, metas), "", "O que escrevi:", '"""', texto.trim(), '"""'].join("\n");
+  // O que está por fazer. Uma série conta como uma só linha, menos o que já passou do dia.
+  function porFazer(itens, hoje) {
+    const series = new Map(), linhas = [];
+    for (const i of L.ordenarItens(itens.filter((x) => !x.feito))) {
+      if (!i.serieId || i.prazo < hoje) { linhas.push({ id: i.id, itens: [i] }); continue; }
+      if (series.has(i.serieId)) { series.get(i.serieId).itens.push(i); continue; }
+      const linha = { id: i.serieId, itens: [i], serie: true };
+      series.set(i.serieId, linha);
+      linhas.push(linha);
+    }
+    return linhas;
+  }
 
-  function pedidoParaAnalisar(d, hoje) {
-    const { inicio, fim, limiteSemanal } = d.definicoes;
-    const minutos = L.minutosPorMeta(d.tempos), plano = L.minutosPlaneados(d.horasPlaneadas, hoje);
+  const nomeCurto = (nome) => nome.replace(/\s*\([^)]*\)/g, "").trim() || nome;
+  const FORMATO = ["+ meta | tarefa | AAAA-MM-DD", "feito código", "data código AAAA-MM-DD", "nome código novo nome", "apagar código"].join("\n");
+  const PEDIDO = "Responde só com um bloco de código, uma alteração por linha, nestes formatos:";
+  const REPETIR = 'Para repetir, junta "| seg,qua até AAAA-MM-DD".';
+  const linhaDaLista = (l, codigos, metas, hoje) => {
+    const i = l.itens[0];
+    return `${codigos.get(l.id)} ${i.texto} (${metas.get(i.metaId)}, ${i.prazo}${l.serie ? `, repete ${l.itens.length} vezes` : ""}${i.prazo < hoje ? ", atrasada" : ""})`;
+  };
+
+  // Só leva a lista quando o pedido parece mexer no que já existe.
+  const MEXE = /\b(ja|fiz|feit[oa]s?|acabei|conclui|terminei|mud[ae]r?|alter[ae]r?|adi[ae]r?|pass[ae]r?|troc[ae]r?|apag[ae]r?|remov[ea]r?|elimin[ae]r?|tir[ae]r?|cancel[ae]r?|reorganiz[ae]r?|distribui[r]?|antecip[ae]r?|atrasad[oa]s?|atras[ao]|lista|tarefas|prioridades?|nome|tudo|todas)\b/;
+  const mexeNaLista = (texto) => MEXE.test(simples(texto));
+
+  function pedidoDeAlteracoes(texto, { metas, itens = [], hoje }, comLista) {
+    const codigosMetas = darCodigos(metas.map((m) => m.id));
+    const linhas = comLista ? porFazer(itens, hoje) : [];
+    const codigos = darCodigos(linhas.map((l) => l.id));
+    return [texto.trim(), "", PEDIDO, comLista ? FORMATO : FORMATO.split("\n")[0], REPETIR, "",
+      `Hoje: ${hoje}`, "Metas (código e nome): " + metas.map((m) => `${codigosMetas.get(m.id)} ${nomeCurto(m.nome)}`).join("; "),
+      ...(linhas.length ? ["Lista (código, tarefa, meta, data):", ...linhas.slice(0, MAXIMO).map((l) => linhaDaLista(l, codigos, codigosMetas, hoje))] : [])].join("\n");
+  }
+
+  function pedidoDeAnalise(d, hoje) {
+    const codigosMetas = darCodigos(d.metas.map((m) => m.id));
+    const linhas = porFazer(d.itens, hoje), codigos = darCodigos(linhas.map((l) => l.id));
     const semana = L.tempoDaSemana(d.tempos, hoje);
-    const linhas = L.ordenarMetas(d.metas, d.itens).flatMap((m) => {
+    const metas = L.ordenarMetas(d.metas, d.itens).map((m) => {
       const itens = d.itens.filter((i) => i.metaId === m.id);
-      const atrasados = itens.filter((i) => L.estaAtrasado(i, hoje));
-      const seguintes = L.ordenarItens(itens.filter((i) => !i.feito && !L.estaAtrasado(i, hoje))).slice(0, 3);
-      return [`- ${m.nome} (peso ${m.peso}, prazo ${m.prazo}): feito ${L.percentagem(L.progressoMeta(itens))}%, previsto ${L.percentagem(L.progressoPrevisto(itens, hoje))}%, tempo total ${L.formatarMinutos(minutos[m.id] || 0)}, esta semana ${L.formatarMinutos(semana.porMeta[m.id] || 0)}${plano[m.id] ? ` de ${L.formatarMinutos(plano[m.id])}` : ""}`,
-        ...atrasados.slice(0, 5).map((i) => `  - em atraso desde ${i.prazo}: ${i.texto}`), ...seguintes.map((i) => `  - a seguir, ${i.prazo}: ${i.texto}`)];
+      return `${codigosMetas.get(m.id)} ${nomeCurto(m.nome)}: ${L.percentagem(L.progressoMeta(itens))}% de ${L.percentagem(L.progressoPrevisto(itens, hoje))}% previstos, ${L.formatarMinutos(semana.porMeta[m.id] || 0)} esta semana`;
     });
-    return ["Analisa o meu progresso, em português de Portugal, de forma curta e directa. Diz-me: 1) o que está bem, 2) o que está em risco e porquê, 3) as três coisas a fazer esta semana. Não inventes dados.",
-      "Se propuseres tarefas novas, põe-nas no fim num bloco de código, para eu copiar para a minha app.", "",
-      `Período: ${inicio} a ${fim}. Limite: ${L.formatarMinutos(limiteSemanal)} por semana.`,
-      `Total: feito ${L.percentagem(L.progressoGlobal(d.metas, d.itens))}%, previsto ${L.percentagem(L.previstoGlobal(d.metas, d.itens, hoje))}%.`, ...linhas, "",
-      ...regras(hoje, fim, d.metas)].join("\n");
+    // De cada meta, só o que está atrasado e o que vem a seguir.
+    const escolhidas = d.metas.flatMap((m) => {
+      const suas = linhas.filter((l) => l.itens[0].metaId === m.id);
+      const atrasadas = suas.filter((l) => l.itens[0].prazo < hoje).slice(0, 3);
+      return [...atrasadas, ...suas.filter((l) => l.itens[0].prazo >= hoje).slice(0, 2)];
+    });
+    return ["Diz-me em 3 frases curtas o que está bem, o que está em risco e o que fazer esta semana.",
+      "Depois, se fizer sentido mudar algo, junta um bloco de código, uma alteração por linha, nestes formatos:", FORMATO, "",
+      `Hoje: ${hoje}. Limite: ${L.formatarMinutos(d.definicoes.limiteSemanal)} por semana.`, ...metas, "Lista (código, tarefa, meta, data):",
+      ...escolhidas.map((l) => linhaDaLista(l, codigos, codigosMetas, hoje))].join("\n");
   }
 
-  // Procura no texto o objecto com a lista "tarefas". Tudo o resto é ignorado.
-  function acharObjecto(texto) {
-    for (let i = texto.indexOf("{"); i >= 0; i = texto.indexOf("{", i + 1)) {
-      let fundo = 0, dentro = false;
-      for (let j = i; j < texto.length; j++) {
-        const c = texto[j];
-        if (dentro) { if (c === "\\") j++; else if (c === '"') dentro = false; continue; }
-        if (c === '"') dentro = true;
-        else if (c === "{") fundo++;
-        else if (c === "}" && --fundo === 0) {
-          try { const o = JSON.parse(texto.slice(i, j + 1)); if (o && Array.isArray(o.tarefas)) return o; } catch { /* continua a procurar */ }
-          break;
-        }
-      }
-    }
-    return null;
-  }
-
-  // Devolve null se não houver lá uma resposta. O que vier mal escrito fica de fora e é contado.
+  /* Lê a resposta. Devolve null se não houver lá nenhuma alteração.
+     novas: tarefas a criar; alteracoes: sobre as que existem; duvidas: linhas que não deu para aplicar. */
   function lerResposta(texto, { metas, itens = [], hoje, fim }) {
-    const t = String(texto).slice(0, 100000);
-    const o = acharObjecto(t) || acharObjecto(t.replace(/[\u201c\u201d\u201e]/g, '"').replace(/\u00a0/g, " "));
-    if (!o) return null;
-    const tarefas = [];
-    for (const x of o.tarefas.slice(0, MAXIMO)) {
-      if (!x || typeof x !== "object" || typeof x.texto !== "string" || !arrumar(x.texto)) continue;
-      const nome = typeof x.meta === "string" ? simples(x.meta).trim() : "";
-      const meta = metas.find((m) => simples(m.nome).trim() === nome);
-      const data = (v) => (typeof v === "string" && L.dataValida(v) ? v : undefined);
-      tarefas.push(completar({ texto: arrumar(x.texto), metaId: meta ? meta.id : sugerirMeta(x.texto, metas, itens),
-        tipo: Object.hasOwn(L.TIPOS, x.tipo) ? x.tipo : "diaria", prazo: data(x.prazo), ate: data(x.ate),
-        dias: x.tipo === "marco" || !Array.isArray(x.dias) ? [] : [...new Set(x.dias)].filter((n) => Number.isInteger(n) && n >= 0 && n <= 6) }, { metas, hoje, fim }));
+    const t = String(texto).slice(0, 60000).replace(/\u00a0/g, " ").replace(/\r/g, "");
+    const blocos = [...t.matchAll(/```[^\n]*\n([\s\S]*?)(?:```|$)/g)].map((m) => m[1]);
+    const cercado = blocos.length > 0;
+    const linhas = (cercado ? blocos.join("\n") : t).split("\n")
+      .map((l) => l.replace(/^\s*(?:[-*•]\s+(?=\+|\S+\s)|\d{1,2}[.)]\s+)?/, "").replace(/[`*]/g, "").trim()).filter(Boolean);
+    const novas = [], alteracoes = [], duvidas = [];
+    const abertas = porFazer(itens, hoje);
+    // Aceita também o código de uma tarefa dentro de uma série.
+    const procurar = (codigo) => {
+      const id = acharCodigo(codigo, [...new Set([...abertas.map((l) => l.id), ...itens.map((i) => i.id)])]);
+      return id && (abertas.find((l) => l.id === id) || { id, itens: itens.filter((i) => i.id === id) });
+    };
+
+    for (const linha of linhas.slice(0, 200)) {
+      if (novas.length + alteracoes.length >= MAXIMO) { duvidas.push({ linha, razao: "passou o máximo de " + MAXIMO }); continue; }
+      const nova = linha.match(/^(?:\+|(?:nova|novo|criar)\s*:?(?=\s[^|]*\|))\s*(.+)$/i);
+      if (nova) {
+        const partes = nova[1].split("|").map((p) => p.trim());
+        if (partes.length < 2 || !arrumar(partes[1])) { duvidas.push({ linha, razao: "falta a tarefa" }); continue; }
+        const [onde] = partes[0].split(/\s/), nome = simples(partes[0]);
+        const id = acharCodigo(onde.toLowerCase(), /^[a-z]\d[a-z]/i.test(onde) ? metas.map((m) => m.id) : []);
+        const meta = metas.find((m) => m.id === id) || metas.find((m) => simples(m.nome) === nome || simples(nomeCurto(m.nome)) === nome);
+        const iso = (partes[2] || "").match(/\d{4}-\d{2}-\d{2}/);
+        const extra = partes.slice(3).join(" ");
+        const dias = [...new Set((simples(extra).replace(/\d{4}-\d{2}-\d{2}/g, "").match(/\b(?:dom|seg|ter|qua|qui|sex|sab)/g) || []).map((x) => ["dom", "seg", "ter", "qua", "qui", "sex", "sab"].indexOf(x)))];
+        const ate = extra.match(/\d{4}-\d{2}-\d{2}/), tipo = simples(extra).match(/\b(semanal|mensal|marco)\b/);
+        const dita = iso ? { prazo: iso[0] } : lerData(partes[2] || "", hoje);
+        novas.push(completar({ texto: arrumar(partes[1]), metaId: meta ? meta.id : null, tipo: tipo ? tipo[1] : dita.tipo,
+          prazo: dita.prazo && L.dataValida(dita.prazo) ? dita.prazo : undefined, dias: dias.length ? dias : dita.dias, ate: ate && L.dataValida(ate[0]) ? ate[0] : dita.ate }, { metas, hoje, fim }));
+        continue;
+      }
+      const m = linha.match(/^(feit[oa]|conclu[ií]d[oa]|data|adiar|mover|nome|renomear|apagar|eliminar|remover)\s*:?\s+\(?([a-z]\d[a-z](?:\d[a-z]?)*\d?)\)?(?:\s*[|:→>-]*\s+(.*))?$/i);
+      if (!m) {
+        // Fora de um bloco, o que não é um comando é só conversa.
+        if (cercado) duvidas.push({ linha, razao: "não percebi" });
+        continue;
+      }
+      const verbo = simples(m[1]), alvo = procurar(m[2].toLowerCase()), resto = (m[3] || "").trim();
+      const accao = /^(feit|conclu)/.test(verbo) ? "feito" : /^(data|adiar|mover)/.test(verbo) ? "data" : /^(nome|renomear)/.test(verbo) ? "nome" : "apagar";
+      if (!alvo || !alvo.itens.length) { duvidas.push({ linha, razao: "não existe tarefa com esse código" }); continue; }
+      const i = alvo.itens[0];
+      const base = { accao, chave: alvo.id, ids: alvo.itens.map((x) => x.id), texto: i.texto, metaId: i.metaId, vezes: alvo.itens.length };
+      if (alteracoes.some((a) => a.chave === base.chave && a.accao === accao)) { duvidas.push({ linha, razao: "repetida" }); continue; }
+      if (accao === "feito") {
+        if (i.feito) duvidas.push({ linha, razao: "já estava feita" });
+        else alteracoes.push(Object.assign(base, { ids: [i.id], prazo: i.prazo, vezes: 1 }));
+      } else if (accao === "data") {
+        const iso = resto.match(/\d{4}-\d{2}-\d{2}/), prazo = iso ? iso[0] : lerData(resto, hoje).prazo;
+        if (alvo.serie) duvidas.push({ linha, razao: "é uma repetição, muda-se à mão" });
+        else if (!prazo || !L.dataValida(prazo) || prazo < hoje || prazo > fim) duvidas.push({ linha, razao: "a data não serve" });
+        else if (L.ajustarPrazo(i.tipo, prazo, fim) === i.prazo) duvidas.push({ linha, razao: "já tinha essa data" });
+        else alteracoes.push(Object.assign(base, { de: i.prazo, para: L.ajustarPrazo(i.tipo, prazo, fim) }));
+      } else if (accao === "nome") {
+        const novo = arrumar(resto.replace(/^["“”|]+|["“”]+$/g, ""));
+        if (!novo || novo === i.texto) duvidas.push({ linha, razao: "falta o novo nome" });
+        else alteracoes.push(Object.assign(base, { para: novo }));
+      } else alteracoes.push(base);
     }
-    return { tarefas, ignoradas: o.tarefas.length - tarefas.length };
+    return novas.length || alteracoes.length || duvidas.length ? { novas, alteracoes, duvidas } : null;
+  }
+
+  // Junta o que foi confirmado num só passo: o que gravar, o que apagar e como voltar atrás.
+  function prepararAlteracoes(alteracoes, novos, itens, hoje) {
+    const actuais = new Map(itens.map((i) => [i.id, i])), mudados = new Map(), apagar = new Set();
+    for (const a of alteracoes) for (const id of a.ids) {
+      const i = mudados.get(id) || actuais.get(id);
+      if (!i) continue;
+      if (a.accao === "apagar") apagar.add(id);
+      else mudados.set(id, Object.assign({}, i, a.accao === "feito" ? { feito: true, feitoEm: hoje } : a.accao === "data" ? { prazo: a.para } : { texto: a.para }));
+    }
+    for (const id of apagar) mudados.delete(id);
+    const gravar = [...mudados.values(), ...novos];
+    return { gravar, apagar: [...apagar], anterior: [...mudados.keys(), ...apagar].map((id) => actuais.get(id)), novos: novos.map((i) => i.id) };
+  }
+
+  // Desfaz só o que ainda está como ficou; o que entretanto mudou à mão não é tocado.
+  function anular(feito, itens) {
+    const agora = new Map(itens.map((i) => [i.id, i]));
+    const igual = (id) => JSON.stringify(agora.get(id)) === JSON.stringify(feito.gravar.find((i) => i.id === id));
+    return {
+      gravar: feito.anterior.filter((i) => (feito.apagar.includes(i.id) ? !agora.has(i.id) : agora.has(i.id) && igual(i.id))),
+      apagar: feito.novos.filter((id) => agora.has(id) && igual(id)),
+    };
   }
 
   /* ---------- Análises por regras fixas ---------- */
@@ -313,5 +412,5 @@
     return frases.sort((a, b) => b.ordem - a.ordem).slice(0, quantas).map(({ tom, metaId, texto }) => ({ tom, metaId, texto }));
   }
 
-  return { organizar, lerResposta, paraGuardar, pedidoParaOrganizar, pedidoParaAnalisar, analisar, sugerirMeta };
+  return { organizar, paraGuardar, mexeNaLista, pedidoDeAlteracoes, pedidoDeAnalise, lerResposta, prepararAlteracoes, anular, analisar, sugerirMeta };
 });

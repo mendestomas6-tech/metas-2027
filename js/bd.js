@@ -78,6 +78,9 @@ const BD = (function () {
   const guardar = (nome, registo) => alterar([nome], (lista) => lista(nome).put(registo));
   const guardarVarios = (nome, registos) =>
     alterar([nome], (lista) => { for (const r of registos) lista(nome).put(r); });
+  // Tudo ou nada: grava e apaga na mesma operação.
+  const mudarItens = (gravar, apagar) =>
+    alterar(["itens"], (lista) => { for (const i of gravar) lista("itens").put(i); for (const id of apagar) lista("itens").delete(id); });
   const apagarVarios = (nome, ids) =>
     alterar([nome], (lista) => { for (const id of ids) lista(nome).delete(id); });
   const apagar = (nome, id) => alterar([nome], (lista) => lista(nome).delete(id));
@@ -91,5 +94,5 @@ const BD = (function () {
     });
   }
 
-  return { lerTudo, substituirTudo, guardarCopia, guardarPerfil, apagarTudo, guardar, guardarVarios, apagar, apagarVarios, apagarMeta };
+  return { lerTudo, substituirTudo, guardarCopia, guardarPerfil, apagarTudo, guardar, guardarVarios, mudarItens, apagar, apagarVarios, apagarMeta };
 })();
