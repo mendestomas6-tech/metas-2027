@@ -17,10 +17,20 @@ const Graficos = (function () {
   }
   const esconderDica = () => { document.getElementById("dica").hidden = true; };
 
+  // A parte tocada cresce e as outras do mesmo gráfico esbatem-se.
+  let tocado = null;
+  function destacar(no) {
+    if (no === tocado) return;
+    if (tocado) { tocado.classList.remove("tocado"); tocado.parentNode && tocado.parentNode.classList.remove("com-toque"); }
+    tocado = no;
+    if (no) { no.classList.add("tocado"); no.parentNode.classList.add("com-toque"); }
+  }
+
   function comDica(no, titulo, linhas) {
-    no.addEventListener("pointermove", (e) => mostrarDica(e.clientX, e.clientY, titulo, linhas));
-    no.addEventListener("pointerdown", (e) => mostrarDica(e.clientX, e.clientY, titulo, linhas));
-    no.addEventListener("pointerleave", esconderDica);
+    const mostrar = (e) => { mostrarDica(e.clientX, e.clientY, titulo, linhas); destacar(no); };
+    no.addEventListener("pointermove", mostrar);
+    no.addEventListener("pointerdown", mostrar);
+    no.addEventListener("pointerleave", () => { esconderDica(); destacar(null); });
     return no;
   }
   window.addEventListener("scroll", esconderDica, { passive: true });
@@ -28,28 +38,43 @@ const Graficos = (function () {
   /* ---------- Peças comuns ---------- */
 
   // Título pequeno, o número que interessa em grande, uma frase curta e o desenho.
-  function cartao({ titulo, valor, unidade, etiqueta, nota }, desenho, cabecas, linhas) {
+  function cartao({ titulo, valor, minutos, unidade, etiqueta, nota }, desenho, cabecas, linhas) {
     const c = el("section", { classe: "widget grafico" },
       el("div", { classe: "w-topo" }, el("h2", {}, titulo), etiqueta && el("span", { classe: "estado " + etiqueta[1] }, etiqueta[0])),
-      valor !== undefined && el("strong", { classe: "valor-grande" }, String(valor), unidade && el("small", {}, unidade)),
+      valor !== undefined && el("strong", { classe: "valor-grande", "data-valor": minutos === undefined ? valor : minutos, "data-unidade": minutos === undefined ? null : "min" }, String(valor), unidade && el("small", {}, unidade)),
       nota && el("p", {}, nota), desenho,
       cabecas && el("details", {}, el("summary", {}, "Ver em tabela"),
         el("table", {}, el("thead", {}, el("tr", {}, cabecas.map((c) => el("th", { scope: "col" }, c)))),
           el("tbody", {}, linhas.map(([nome, ...resto]) =>
             el("tr", {}, el("th", { scope: "row" }, nome), resto.map((v) => el("td", {}, v))))))));
-    if (vigia && !vistos.has(titulo)) { c.classList.add("por-ver"); c.dataset.titulo = titulo; vigia.observe(c); }
+    if (vigia) { c.classList.add("por-ver"); vigia.observe(c); }
     return c;
   }
 
-  // Cada gráfico anima uma vez, quando aparece no ecrã.
-  const vistos = new Set();
+  // Cada gráfico anima quando entra no ecrã e pára quando sai, para não gastar bateria.
   const vigia = "IntersectionObserver" in window && new IntersectionObserver((lista) => {
-    for (const { target, isIntersecting } of lista) if (isIntersecting) {
-      target.classList.remove("por-ver");
-      vistos.add(target.dataset.titulo);
-      vigia.unobserve(target);
+    for (const { target, isIntersecting, intersectionRatio } of lista) {
+      if (!isIntersecting) target.classList.add("por-ver");
+      else if (intersectionRatio >= 0.25 && target.classList.contains("por-ver")) {
+        target.classList.remove("por-ver");
+        contar(target.querySelector(".valor-grande"));
+      }
     }
-  }, { threshold: 0.25 });
+  }, { threshold: [0, 0.25] });
+
+  // O número grande sobe de zero até ao valor.
+  const parado = matchMedia("(prefers-reduced-motion: reduce)");
+  function contar(no) {
+    const texto = no && no.firstChild, fim = no && Number(no.dataset.valor);
+    if (!fim || parado.matches) return;
+    const inicio = performance.now();
+    const passo = (agora) => {
+      const t = Math.max(0, Math.min(1, (agora - inicio) / 900));
+      texto.data = no.dataset.unidade === "min" ? L.formatarMinutos(Math.round(fim * (1 - (1 - t) ** 3))) : String(Math.round(fim * (1 - (1 - t) ** 3)));
+      if (t < 1 && no.isConnected) requestAnimationFrame(passo);
+    };
+    requestAnimationFrame(passo);
+  }
 
   // Coluna com o topo redondo.
   const coluna = (x, y, largura, altura, raio) => {
@@ -104,10 +129,12 @@ const Graficos = (function () {
         v > 0 && svg("text", { x: esq + larg, y: y(v) - 5, "text-anchor": "end" }, v * 100 + "%")]).flat(),
       [0, 3, 6, 9].map((n) => svg("text", { x: x(`2027-${String(n + 1).padStart(2, "0")}-01`), y: topo + alto + 20 }, L.MESES[n])),
       svg("text", { x: esq + larg, y: topo + alto + 20, "text-anchor": "end" }, "Dez"),
-      svg("path", { d: caminho(pontos, "planeado"), fill: "none", stroke: "var(--contorno)", "stroke-width": 1.8, "stroke-linejoin": "round", "stroke-linecap": "round", "stroke-dasharray": "1 5" }),
+      svg("path", { d: caminho(pontos, "planeado"), fill: "none", stroke: "var(--contorno)", "stroke-width": 1.8, "stroke-linejoin": "round", "stroke-linecap": "round", "stroke-dasharray": "1 5", class: "corre" }),
       ultimo && svg("path", { d: `${caminho(reais, "real")}L${x(ultimo.data)} ${y(0)}L${x(reais[0].data)} ${y(0)}Z`, fill: "url(#area-ano)", class: "area" }),
       ultimo && svg("path", { d: caminho(reais, "real"), fill: "none", stroke: "var(--c1)", "stroke-width": 3.2, "stroke-linejoin": "round", "stroke-linecap": "round", pathLength: 1, class: "linha-real" }),
+      ultimo && reais.length > 1 && svg("path", { d: caminho(reais, "real"), pathLength: 1, class: "brilho" }),
       guia,
+      ultimo && svg("circle", { cx: x(ultimo.data), cy: y(ultimo.real), r: 6, class: "onda" }),
       ultimo && svg("circle", { cx: x(ultimo.data), cy: y(ultimo.real), r: 6, fill: "var(--folha)", stroke: "var(--c1)", "stroke-width": 3.2, class: "ponto" }));
 
     const seguir = (e) => {
@@ -185,7 +212,7 @@ const Graficos = (function () {
         return [
           x.data.endsWith("-01") && svg("text", { x: cx, y: 12 }, L.MESES[Number(x.data.slice(5, 7)) - 1]),
           comDica(svg("rect", { x: cx, y: cy, width: lado, height: lado, rx: Math.min(6, lado / 3), fill: `var(--calor-${nivel(x.total)})`,
-            stroke: hojeAqui ? "var(--tinta)" : null, "stroke-width": hojeAqui ? 2 : null }),
+            stroke: hojeAqui ? "var(--tinta)" : null, "stroke-width": hojeAqui ? 2 : null, class: hojeAqui ? "dia respira" : "dia", style: `--n:${Math.floor(pos / 7)}` }),
           L.formatarData(x.data), [x.total === 1 ? "1 confirmação" : `${x.total} confirmações`])];
       }).flat());
     const porMes = [0, 1, 2].map((n) => {
@@ -197,30 +224,33 @@ const Graficos = (function () {
     ["Mês", "Dias activos", "Confirmações"], porMes);
   }
 
-  // Colunas das últimas oito semanas, com o limite semanal marcado.
+  // Colunas de oito semanas, com o limite semanal marcado.
   function tempoSemanal(d, hoje, largura) {
     const data = hoje < d.definicoes.inicio ? d.definicoes.inicio : hoje;
-    const semanas = L.tempoPorSemana(d.tempos, data, 8);
+    // Nas primeiras oito semanas mostra-as desde o princípio, para não haver semanas de antes do plano.
+    const oitava = L.somarDias(d.definicoes.inicio, 49);
+    const semanas = L.tempoPorSemana(d.tempos, data < oitava ? oitava : data, 8);
+    const diaMes = (x) => `${Number(x.slice(8))} ${L.MESES[Number(x.slice(5, 7)) - 1]}`;
     const limite = d.definicoes.limiteSemanal;
-    const passadas = semanas.filter((x) => x.ate >= d.definicoes.inicio);
+    const passadas = semanas.filter((x) => x.ate >= d.definicoes.inicio && x.de <= data);
     const media = Math.round(passadas.reduce((t, x) => t + x.minutos, 0) / passadas.length);
     const maximo = Math.max(limite * 1.15, ...semanas.map((x) => x.minutos));
     const topo = 22, alto = 130, passo = largura / 8, larg = Math.min(30, passo - 10);
     const y = (m) => topo + (1 - m / maximo) * alto;
-    const s = svg("svg", { width: largura, height: topo + alto + 24, role: "img", "aria-label": "Tempo em cada uma das últimas oito semanas. Os valores estão na tabela." },
+    const s = svg("svg", { width: largura, height: topo + alto + 24, role: "img", "aria-label": "Tempo em cada uma de oito semanas. Os valores estão na tabela." },
       semanas.map(({ de, ate, minutos }, n) => {
-        const cx = passo * n + passo / 2, actual = n === 7, h = topo + alto - y(minutos);
+        const cx = passo * n + passo / 2, actual = de <= data && data <= ate, h = topo + alto - y(minutos);
         return comDica(svg("g", { class: "coluna", style: `--n:${n}` },
           svg("rect", { x: passo * n, y: 0, width: passo, height: topo + alto + 24, fill: "transparent" }),
           svg("path", { d: coluna(cx - larg / 2, topo, larg, alto, 9), fill: "var(--w-cinza)", class: "fundo" }),
-          minutos > 0 && svg("path", { d: coluna(cx - larg / 2, y(minutos), larg, h, 9), fill: "var(--w-coral)", opacity: actual ? 1 : 0.5 }),
+          minutos > 0 && svg("path", { d: coluna(cx - larg / 2, y(minutos), larg, h, 9), fill: "var(--w-coral)", opacity: actual ? 1 : 0.5, class: actual ? "respira" : null }),
           minutos > 0 && actual && svg("text", { x: cx, y: Math.max(12, y(minutos) - 6), "text-anchor": "middle", class: "valor" }, L.formatarMinutos(minutos)),
-          (n % 2 === 1) && svg("text", { x: cx, y: topo + alto + 18, "text-anchor": "middle" }, L.formatarData(de))),
+          n % 2 === 1 && svg("text", { x: cx, y: topo + alto + 18, "text-anchor": "middle" }, diaMes(de))),
         `${L.formatarData(de)} a ${L.formatarData(ate)}`, [L.formatarMinutos(minutos)]);
       }),
-      svg("line", { x1: 0, x2: largura, y1: y(limite), y2: y(limite), stroke: "var(--tinta)", "stroke-width": 1.4, "stroke-dasharray": "4 4", opacity: 0.55 }),
+      svg("line", { x1: 0, x2: largura, y1: y(limite), y2: y(limite), stroke: "var(--tinta)", "stroke-width": 1.4, "stroke-dasharray": "4 4", opacity: 0.55, class: "corre" }),
       svg("text", { x: 0, y: y(limite) - 6 }, `Limite ${L.formatarMinutos(limite)}`));
-    return cartao({ titulo: "Tempo por semana", valor: L.formatarMinutos(media), unidade: " em média" }, el("div", {}, s),
+    return cartao({ titulo: "Tempo por semana", valor: L.formatarMinutos(media), minutos: media, unidade: " em média" }, el("div", {}, s),
       ["Semana de", "Tempo"], semanas.map((x) => [L.formatarData(x.de), L.formatarMinutos(x.minutos)]));
   }
 
@@ -232,19 +262,29 @@ const Graficos = (function () {
     if (!total) return cartao({ titulo: "Tempo por meta", nota: "Ainda não registaste tempo. Fazes isso no ecrã Hoje." }, null);
     const r = 56, volta = 2 * Math.PI * r, folga = metas.length > 1 ? 3 : 0;
     let feito = 0;
+    const centro = svg("text", { x: 70, y: 73, "text-anchor": "middle", class: "total" }, L.formatarMinutos(total));
+    const baixo = svg("text", { x: 70, y: 90, "text-anchor": "middle" }, "no total");
+    let escolhida = null;
+    const escolher = (m, n) => {
+      escolhida = escolhida === m.id ? null : m.id;
+      centro.textContent = L.formatarMinutos(escolhida ? soma[m.id] : total);
+      baixo.textContent = escolhida ? `${Math.round(soma[m.id] / total * 100)}%` : "no total";
+      roda.classList.toggle("com-escolha", !!escolhida);
+      [...roda.querySelectorAll("circle")].forEach((c, i) => c.classList.toggle("escolhida", !!escolhida && i === n));
+      [...lista.children].forEach((c, i) => c.classList.toggle("apagada", !!escolhida && i !== n));
+    };
     const roda = svg("svg", { viewBox: "0 0 140 140", class: "roda", role: "img", "aria-label": metas.map((m) => `${m.nome} ${L.formatarMinutos(soma[m.id])}`).join(", ") },
-      metas.map((m) => {
+      metas.map((m, n) => {
         const parte = soma[m.id] / total * volta;
         const arco = svg("circle", { cx: 70, cy: 70, r, fill: "none", stroke: "var(--cor)", "stroke-width": 20, class: corDaMeta(m),
-          "stroke-dasharray": `${Math.max(1, parte - folga)} ${volta}`, "stroke-dashoffset": -feito, transform: "rotate(-90 70 70)" });
+          "stroke-dasharray": `${Math.max(1, parte - folga)} ${volta}`, "stroke-dashoffset": -feito, transform: "rotate(-90 70 70)", style: `--n:${n}`, onclick: () => escolher(m, n) });
         feito += parte;
-        return comDica(arco, m.nome, [L.formatarMinutos(soma[m.id]), `${Math.round(soma[m.id] / total * 100)}% do tempo`]);
-      }),
-      svg("text", { x: 70, y: 73, "text-anchor": "middle", class: "total" }, L.formatarMinutos(total)),
-      svg("text", { x: 70, y: 90, "text-anchor": "middle" }, "no total"));
+        return arco;
+      }), centro, baixo);
+    const lista = el("ul", { classe: "legenda" }, metas.map((m, n) =>
+      el("li", { classe: corDaMeta(m) }, el("button", { type: "button", onclick: () => escolher(m, n) }, el("i"), el("span", {}, m.nome), el("b", {}, L.formatarMinutos(soma[m.id]))))));
     return cartao({ titulo: "Tempo por meta" },
-      el("div", { classe: "com-roda" }, roda, el("ul", { classe: "legenda" }, metas.map((m) =>
-        el("li", { classe: corDaMeta(m) }, el("i"), el("span", {}, m.nome), el("b", {}, L.formatarMinutos(soma[m.id])))))));
+      el("div", { classe: "com-roda" }, roda, lista));
   }
 
   function pesoDasMetas(d) {

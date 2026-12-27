@@ -11,7 +11,7 @@ const Cenas = (function () {
   const PERTO = "M0 128C80 116 150 118 230 124S390 130 470 120 620 112 690 120 770 126 800 122V140H0Z";
 
   const sol = (x, y, r) => [
-    svg("circle", { cx: x, cy: y, r: r * 3.4, fill: "url(#cena-luz)" }),
+    svg("circle", { cx: x, cy: y, r: r * 3.4, fill: "url(#cena-luz)", class: "luz" }),
     svg("circle", { cx: x, cy: y, r, fill: "var(--cena-sol)" })];
 
   const pinheiro = (x, y, a) =>
@@ -47,7 +47,7 @@ const Cenas = (function () {
 
   function cena(nome) {
     return svg("svg", { viewBox: "0 0 800 132", preserveAspectRatio: "xMaxYMax slice", class: "cena", "aria-hidden": "true" },
-      svg("defs", {}, degrade("cena-1", "--cena-longe", "--cena-ceu2"), degrade("cena-2", "--cena-meio", "--cena-longe"), degrade("cena-3", "--cena-perto", "--cena-meio"),
+      svg("defs", {}, degrade("cena-1", "--cena-longe", "--cena-ceu2"), degrade("cena-2", "--cena-meio", "--cena-longe"), degrade("cena-3", "--cena-perto", "--cena-chao"),
         svg("radialGradient", { id: "cena-luz" }, svg("stop", { offset: 0.25, "stop-color": "var(--cena-sol)", "stop-opacity": 0.5 }), svg("stop", { offset: 1, "stop-color": "var(--cena-sol)", "stop-opacity": 0 }))),
       DESENHOS[nome]().flat(2));
   }

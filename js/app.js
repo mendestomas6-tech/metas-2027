@@ -19,12 +19,13 @@
 
   /* ---------- Avisos e gravação ---------- */
 
-  function avisar(texto) {
+  // Com "accao" (nome e função), o aviso leva um botão e fica mais tempo.
+  function avisar(texto, accao) {
     const a = $("aviso");
-    a.textContent = texto;
+    a.replaceChildren(texto, ...(accao ? [el("button", { type: "button", onclick: () => { a.classList.remove("visivel"); accao[1](); } }, accao[0])] : []));
     a.classList.add("visivel");
     clearTimeout(avisar.relogio);
-    avisar.relogio = setTimeout(() => a.classList.remove("visivel"), 3500);
+    avisar.relogio = setTimeout(() => a.classList.remove("visivel"), accao ? 8000 : 3500);
   }
 
   // Guarda primeiro; só muda o ecrã se tiver ficado mesmo guardado.
@@ -55,12 +56,60 @@
 
   /* ---------- Janelas ---------- */
 
+  const poucoMovimento = matchMedia("(prefers-reduced-motion: reduce)");
+  let aFechar = 0, porGravar = false;
+
   function abrirJanela(...conteudo) {
     const j = $("janela");
+    clearTimeout(aFechar);
+    j.classList.remove("a-fechar");
+    porGravar = false;
     j.replaceChildren(...conteudo);
     if (!j.open) j.showModal();
+    corDaBarraDeEstado(true);
   }
-  const fecharJanela = () => $("janela").close();
+
+  // Desce a janela e só depois a fecha.
+  function fecharJanela() {
+    const j = $("janela");
+    clearTimeout(aFechar);
+    corDaBarraDeEstado(false);
+    const fim = () => { j.classList.remove("a-fechar"); if (j.open) j.close(); };
+    if (poucoMovimento.matches) return fim();
+    j.classList.add("a-fechar");
+    aFechar = setTimeout(fim, 230);
+  }
+
+  // Tocar no fundo é o mesmo que Cancelar. Se havia alterações, dá para voltar a elas.
+  function sairDaJanela() {
+    const j = $("janela"), havia = porGravar, conteudo = [...j.childNodes];
+    if (j.classList.contains("a-fechar")) return;
+    fecharJanela();
+    if (havia) avisar("Não guardado", ["Retomar", () => { abrirJanela(...conteudo); porGravar = true; }]);
+  }
+
+  // No iPhone, a faixa das horas usa esta cor. Escurece com o resto quando há uma janela aberta.
+  function corDaBarraDeEstado(comJanela) {
+    const escuro = document.documentElement.dataset.tema === "escuro";
+    document.querySelector("meta[name=theme-color]").content =
+      comJanela ? (escuro ? "#0b1422" : "#9aa3af") : (escuro ? "#101c31" : "#dce9fa");
+  }
+
+  {
+    const j = $("janela");
+    const fora = (e) => {
+      const c = j.getBoundingClientRect();
+      return e.target === j && (e.clientX < c.left || e.clientX > c.right || e.clientY < c.top || e.clientY > c.bottom);
+    };
+    let comecouFora = false; // arrastar de dentro para fora não fecha
+    j.addEventListener("pointerdown", (e) => { comecouFora = fora(e); });
+    j.addEventListener("click", (e) => {
+      if (comecouFora && fora(e)) return sairDaJanela();
+      if (e.target.closest("form button") && !e.target.closest(".botoes")) porGravar = true;
+    });
+    j.addEventListener("cancel", (e) => { if (e.target !== j) return; e.preventDefault(); sairDaJanela(); });
+    for (const tipo of ["input", "change"]) j.addEventListener(tipo, () => { porGravar = true; });
+  }
 
   function confirmar(titulo, texto, botao, accao) {
     abrirJanela(
@@ -84,7 +133,7 @@
         if (ocupado) return;
         ocupado = true;
         if (await aoGuardar()) fecharJanela();
-        ocupado = false;
+        else ocupado = false;
       },
     },
       el("h2", { id: "janela-titulo" }, titulo),
@@ -391,12 +440,35 @@
   const retrato = (perfil) => perfil && perfil.foto ? el("img", { classe: "retrato", src: perfil.foto, alt: "" })
     : el("i", { classe: "retrato" }, icone("pessoa"));
 
+  /* Versículos: começa num diferente em cada dia, muda sozinho e também ao tocar. */
+  let qualVersiculo = Math.floor(Date.now() / 86400000) % VERSICULOS.length;
+  const versiculo = el("button", { type: "button", classe: "versiculo", "aria-label": "Versículo. Toca para ver outro.", onclick: () => mudarVersiculo() });
+  function mudarVersiculo() {
+    qualVersiculo = (qualVersiculo + 1) % VERSICULOS.length;
+    const antigo = versiculo.lastElementChild;
+    for (const x of [...versiculo.children]) if (x !== antigo) x.remove();
+    antigo.className = "sai";
+    setTimeout(() => antigo.remove(), 600);
+    mostrarVersiculo("entra");
+    contarVersiculo();
+  }
+  function mostrarVersiculo(classe) {
+    const [texto, onde] = VERSICULOS[qualVersiculo];
+    versiculo.append(el("span", { classe }, el("q", { classe: texto.length > 40 ? "longo" : null }, texto), el("cite", {}, onde)));
+  }
+  function contarVersiculo() {
+    clearInterval(contarVersiculo.relogio);
+    contarVersiculo.relogio = setInterval(() => { if (!document.hidden && !$("janela").open) mudarVersiculo(); }, 12000);
+  }
+  mostrarVersiculo("");
+  contarVersiculo();
+
   // Preenche o cabeçalho fixo, que fica fora do ecrã que desliza.
   function cabecalho(titulo, cena, { voltar, porCima } = {}) {
     const topo = $("topo");
     if (topo.dataset.cena !== cena) {
       topo.dataset.cena = cena;
-      topo.replaceChildren(Cenas.cena(cena), el("div", { classe: "topo" }));
+      topo.replaceChildren(el("div", { classe: "nuvens" }), Cenas.cena(cena), versiculo, el("div", { classe: "topo" }));
     }
     const nome = dados.perfil && dados.perfil.nome;
     const copia = dados.definicoes && L.precisaDeCopia(dados.ultimaCopia, hoje());
@@ -847,7 +919,7 @@
 
   function mudarTema(tema) {
     document.documentElement.dataset.tema = tema;
-    document.querySelector("meta[name=theme-color]").content = tema === "escuro" ? "#101c31" : "#dce9fa";
+    corDaBarraDeEstado(false);
     try { localStorage.setItem("metas-tema", tema); } catch { /* fica só até fechar */ }
     desenhar();
   }
@@ -902,7 +974,7 @@
         opcao("lixo", 8, "Apagar tudo", "Exporta primeiro", { classe: "perigosa", accao: () => confirmar("Apagar tudo?",
           `Metas, actividades, tempos, meses e perfil serão apagados deste aparelho. ${dados.ultimaCopia ? `A última cópia é de ${L.formatarData(dados.ultimaCopia)}.` : "Ainda não fizeste nenhuma cópia."} Não dá para desfazer.`,
           "Apagar tudo", () => gravar(BD.apagarTudo, "Tudo apagado.")) })),
-      el("p", { classe: "nota rodape" }, "Metas 2027, versão 2"),
+      el("p", { classe: "nota rodape" }, "Metas 2027, versão 3", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
     ];
   }
 
@@ -954,6 +1026,7 @@
 
   window.addEventListener("hashchange", () => {
     if ($("janela").open) fecharJanela();
+    if ($("aviso").querySelector("button")) $("aviso").classList.remove("visivel");
     dataVista = null;
     mesVisto = null;
     listaAberta = feitasAbertas = false;

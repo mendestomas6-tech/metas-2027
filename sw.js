@@ -1,11 +1,11 @@
 /* Guarda os ficheiros da app no aparelho, para abrir sem internet.
    Os dados estão em IndexedDB e nunca passam por aqui.
    Ao publicar alterações, mudar VERSAO: a app actualiza-se na abertura seguinte. */
-const VERSAO = "2";
+const VERSAO = "3";
 const PREFIXO = "metas-2027-app-";
 const FICHEIROS = [
   "./", "index.html", "manifest.webmanifest", "css/estilo.css", "css/hoje.css",
-  "js/logica.js", "js/bd.js", "js/elementos.js", "js/cenas.js", "js/graficos.js", "js/exemplo.js", "js/app.js",
+  "js/logica.js", "js/bd.js", "js/elementos.js", "js/cenas.js", "js/versiculos.js", "js/graficos.js", "js/exemplo.js", "js/app.js",
   "icones/icone-180.png", "icones/icone-192.png", "icones/icone-512.png",
 ];
 

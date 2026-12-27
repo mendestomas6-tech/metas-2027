@@ -4,7 +4,7 @@
   --w-cinza: #f0f0f3; --w-vazio: #e6e6ea; --w-circulo: #d6d6db;
   --w-azul: #1668e3; --w-verde: #2a9a57; --w-coral: #e2603f;
   --cena-ceu: #dce9fa; --cena-ceu2: #eef4fc; --cena-longe: #c3d7f1; --cena-meio: #94b8e6; --cena-perto: #5f92d6;
-  --cena-escuro: #2f5f9f; --cena-claro: #ffffff; --cena-sol: #fff3d6; --cena-bandeira: #e2603f; --altura-topo: 128px;
+  --cena-escuro: #2f5f9f; --cena-claro: #ffffff; --cena-sol: #fff3d6; --cena-bandeira: #e2603f; --cena-chao: #3b6fb8; --cena-nuvem: rgb(255 255 255 / .85); --altura-topo: 162px;
   --preto: #1c1c1e; --sobre-preto: #ffffff;
   --t-azul: #1560d4; --t-verde: #1b7a3d; --t-coral: #cf2a20;
   --f-azul: #e7f0fe; --f-verde: #e4f6e9; --f-coral: #fdebe9;
@@ -14,7 +14,7 @@
   --w-pagina: #000000; --w-cartao: #1c1c1e; --w-sombra: none;
   --w-cinza: #2c2c2e; --w-vazio: #38383b; --w-circulo: #48484c;
   --cena-ceu: #101c31; --cena-ceu2: #1b2c4a; --cena-longe: #22375a; --cena-meio: #1d3f70; --cena-perto: #17335e;
-  --cena-escuro: #0b1a33; --cena-claro: #b9cdea; --cena-sol: #f3e6c0; --cena-bandeira: #f0785a;
+  --cena-escuro: #0b1a33; --cena-claro: #b9cdea; --cena-sol: #f3e6c0; --cena-bandeira: #f0785a; --cena-chao: #142b50; --cena-nuvem: rgb(150 180 225 / .16);
   --w-azul: #3d8bff; --w-verde: #3dbb6f; --w-coral: #f0785a;
   --preto: #f5f5f7; --sobre-preto: #111113;
   --t-azul: #7db3ff; --t-verde: #6fd68c; --t-coral: #ff8d84;
@@ -24,14 +24,32 @@ html, body { background: var(--w-pagina); }
 
 /* Cabeçalho fixo. É opaco: o conteúdo nunca se vê por trás. */
 html { scroll-padding-top: calc(var(--altura-topo) + env(safe-area-inset-top)); }
-#topo { view-transition-name: topo; position: fixed; z-index: 3; inset: 0 0 auto; height: calc(var(--altura-topo) + env(safe-area-inset-top)); overflow: hidden; background: linear-gradient(var(--cena-ceu), var(--cena-ceu2)); border-radius: 0 0 28px 28px; transition: height .3s var(--suave-mov); }
-.cena { position: absolute; left: 0; bottom: 0; width: 100%; height: 132px; transition: transform .3s var(--suave-mov); }
+#topo { view-transition-name: topo; position: fixed; z-index: 3; inset: 0 0 auto; height: calc(var(--altura-topo) + env(safe-area-inset-top)); overflow: hidden; background: linear-gradient(var(--cena-ceu), var(--cena-ceu2) 60%, var(--cena-chao) 60%); border-radius: 0 0 28px 28px; transition: height .3s var(--suave-mov); }
+.cena { position: absolute; left: 0; bottom: 42px; width: 100%; height: 132px; transition: transform .3s var(--suave-mov); }
 .topo { position: relative; display: flex; align-items: center; gap: 8px; max-width: 720px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 16px) max(18px, env(safe-area-inset-right)) 0 max(20px, env(safe-area-inset-left)); transition: padding .3s var(--suave-mov); }
 .topo > div { flex: 1; min-width: 0; }
 .topo small { font-weight: 500; font-size: 14px; color: var(--tinta); opacity: .72; transition: opacity .2s, margin .3s var(--suave-mov); }
 .topo h1 { font-size: 32px; line-height: 1.15; font-weight: 700; letter-spacing: -.025em; white-space: nowrap; transition: font-size .3s var(--suave-mov); }
-.deslizou #topo { height: calc(68px + env(safe-area-inset-top)); }
-.deslizou .cena { transform: translateY(24px); }
+.deslizou #topo { height: calc(92px + env(safe-area-inset-top)); }
+.deslizou .cena { transform: translateY(28px); }
+.luz { transform-box: fill-box; transform-origin: center; animation: sol 7s ease-in-out infinite; }
+@keyframes sol { 50% { transform: scale(1.18); opacity: .75; } }
+.nuvens { position: absolute; top: 0; left: 0; width: 200%; height: 100px; background: radial-gradient(60px 9px at 18% 52%, var(--cena-nuvem), transparent), radial-gradient(90px 8px at 34% 74%, var(--cena-nuvem), transparent), radial-gradient(60px 9px at 68% 52%, var(--cena-nuvem), transparent), radial-gradient(90px 8px at 84% 74%, var(--cena-nuvem), transparent); animation: vento 70s linear infinite; }
+@keyframes vento { to { transform: translateX(-50%); } }
+.deslizou :is(.nuvens, .luz) { animation-play-state: paused; }
+.versiculo { position: absolute; left: 0; right: 0; bottom: 0; height: 50px; min-height: 0; padding: 0; border-radius: 0; background: none; color: #fff; transition: height .3s var(--suave-mov); }
+.versiculo:active { transform: none; opacity: .7; }
+.versiculo span { position: absolute; inset: 0; display: grid; align-content: center; gap: 1px; max-width: 720px; margin: 0 auto; padding: 0 20px; text-align: left; }
+.versiculo q { font-size: 15.5px; font-weight: 600; letter-spacing: -.015em; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; quotes: none; transition: font-size .3s var(--suave-mov); }
+.versiculo q.longo { font-size: 14.5px; }
+.versiculo cite { font-size: 13px; font-weight: 500; font-style: normal; opacity: .85; }
+.versiculo .entra { animation: chegar .6s .12s cubic-bezier(.2, .8, .2, 1) both; }
+.versiculo .sai { animation: partir .4s ease-in both; }
+@keyframes chegar { from { opacity: 0; transform: translateY(12px); } }
+@keyframes partir { to { opacity: 0; transform: translateY(-10px); } }
+.deslizou .versiculo { height: 28px; }
+.deslizou .versiculo q { font-size: 13.5px; }
+.deslizou .versiculo cite { display: none; }
 .deslizou .topo { padding-top: calc(env(safe-area-inset-top) + 9px); }
 .deslizou .topo small { opacity: 0; margin-top: -20px; }
 .deslizou .topo h1 { font-size: 23px; }
@@ -167,6 +185,10 @@ button.widget:active, a.widget:active { transform: scale(.97); }
   .perfil { padding: 4px; }
   .perfil span { display: none; }
   .topo h1 { font-size: 29px; }
+  .versiculo q { font-size: 14px; letter-spacing: -.025em; }
+  .versiculo q.longo { font-size: 12px; }
+  .deslizou .versiculo q { font-size: 13px; }
+  .deslizou .versiculo q.longo { font-size: 12px; }
   .widget { padding: 15px; }
   .w-aneis { gap: 16px; }
   .medida strong { font-size: 24px; }
@@ -201,6 +223,12 @@ dialog::backdrop { background: rgb(0 0 0 / .3); -webkit-backdrop-filter: blur(3p
 dialog { border-radius: 36px; padding: 20px; background: var(--w-cartao); box-shadow: 0 -8px 40px rgb(0 0 0 / .12); }
 dialog[open] { animation: subir .42s cubic-bezier(.2, .9, .25, 1); }
 dialog[open]::backdrop { animation: escurecer .3s; }
+dialog.a-fechar { animation: none; transform: translateY(100%); opacity: .4; transition: transform .23s ease-in, opacity .23s; pointer-events: none; }
+dialog.a-fechar::backdrop { animation: none; opacity: 0; transition: opacity .23s; }
+#aviso { white-space: nowrap; max-width: calc(100vw - 32px); }
+#aviso:not(:has(button)) { white-space: normal; }
+#aviso button { min-height: 44px; margin: -10px -12px -10px 6px; padding: 0 12px; background: none; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+#aviso.visivel { pointer-events: auto; }
 @keyframes subir { from { transform: translateY(60%); opacity: .3; } }
 @keyframes escurecer { from { opacity: 0; } }
 @media (max-width: 600px) {
