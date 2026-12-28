@@ -6,7 +6,6 @@
   const $ = (id) => document.getElementById(id);
 
   let dados = null;
-  let graficosExemplo = false;
   let vista = "dia";       // período escolhido no ecrã Hoje
   let dataVista = null;    // null = o período actual
   let feitasAbertas = false;
@@ -390,7 +389,7 @@
   const descreverRepeticao = (t) => (t.dias.length === 7 ? "Todos os dias" : t.dias.slice().sort((a, b) => (a || 7) - (b || 7)).map((n) => NOMES_DIAS[n]).join(", ")) + ` até ${L.formatarData(t.ate)}`;
 
   // Nada muda sem passar por aqui. Tudo pode ser corrigido ou retirado.
-  function confirmarTudo({ novas, alteracoes, duvidas }, voltar) {
+  function confirmarTudo({ novas, alteracoes, duvidas }, voltar, ditos = []) {
     const lista = el("ul", { classe: "propostas" });
     const vivas = new Map(), mudancas = new Map();
     const actualizar = () => {
@@ -441,6 +440,7 @@
       lista.append(linha);
     }
     formulario("Tarefas", [
+      ditos.length > 0 && el("div", { classe: "resposta" }, ditos.map((l) => el("p", {}, l))),
       el("p", { classe: "nota" }, "Confirma antes de guardar."), lista,
       duvidas.length > 0 && el("details", { classe: "duvidas", open: !novas.length && !alteracoes.length }, el("summary", {}, duvidas.length === 1 ? "1 linha ficou de fora" : `${duvidas.length} linhas ficaram de fora`),
         duvidas.map((x) => el("p", {}, x.linha.slice(0, 120), el("small", {}, x.razao)))),
@@ -472,52 +472,77 @@
   }
 
   // Resume o que vai sair do telefone; "Ver" mostra tudo. Só sai com Enviar ou Copiar.
-  function pedirAoClaude(fazer, comLista, voltar) {
+  const passos = (actual) => el("ol", { classe: "passos" }, ["Enviar", "Copiar a resposta", "Colar aqui"].map((nome, n) =>
+    el("li", { classe: n < actual ? "feito" : n === actual ? "agora" : "", "aria-current": n === actual ? "step" : null }, el("i", {}, n < actual ? icone("certo") : String(n + 1)), nome)));
+  let ultimoPedido = null; // { texto, pergunta }
+
+  function pedirAoClaude(fazer, comLista, voltar, pergunta) {
     const partilhar = navigator.maxTouchPoints > 0 && navigator.share;
     const caixa = el("pre", { classe: "vai-sair" });
     const levar = comLista !== null && el("input", { type: "checkbox", checked: comLista, onchange: () => { caixa.textContent = fazer(levar.checked); } });
     caixa.textContent = fazer(comLista);
+    const seguir = () => { ultimoPedido = { texto: caixa.textContent, pergunta }; colarResposta(true, !!pergunta); };
     const copiar = async () => {
       try { await navigator.clipboard.writeText(caixa.textContent); } catch {
         caixa.parentNode.open = true;
         getSelection().selectAllChildren(caixa);
         if (!document.execCommand("copy")) { avisar("Não deu para copiar. Selecciona o texto à mão."); return; }
       }
-      colarResposta("Copiado. Cola no Claude, copia a resposta e volta aqui.");
+      seguir();
     };
     const enviar = async () => {
-      try { await navigator.share({ text: caixa.textContent }); colarResposta("Copia a resposta do Claude e volta aqui."); }
+      try { await navigator.share({ text: caixa.textContent }); seguir(); }
       catch (e) { if (e.name !== "AbortError") copiar(); }
     };
     abrirJanela(
-      el("h2", { id: "janela-titulo" }, "Enviar ao Claude"),
-      el("p", { classe: "nota" }, partilhar ? "Escolhe o Claude na lista. Se não aparecer, usa Copiar." : "Copia e cola no Claude."),
+      el("h2", { id: "janela-titulo" }, pergunta || "Pedir ao Claude"),
+      passos(0),
       !levar ? "" : el("label", { classe: "interruptor" }, el("span", {}, "Levar a minha lista", el("small", {}, "Para poder mudar o que já existe")), levar),
       el("details", {}, el("summary", {}, "Ver tudo o que sai do telefone"), caixa),
+      partilhar && el("p", { classe: "nota" }, "Escolhe o Claude na lista. Se não aparecer, usa Copiar."),
       el("div", { classe: "botoes" },
         el("button", { type: "button", onclick: voltar || fecharJanela }, voltar ? "Voltar" : "Cancelar"),
         partilhar && el("button", { type: "button", onclick: copiar }, "Copiar"),
         el("button", { type: "button", classe: "principal", onclick: partilhar ? enviar : copiar }, partilhar ? "Enviar" : "Copiar")));
   }
 
-  // Um toque em Colar chega; a caixa de texto fica para quando o iPhone não deixar.
-  function colarResposta(recado) {
-    const texto = areaTexto("", "Ou cola aqui à mão", 3);
-    const ler = () => {
+  /* Um toque em Colar chega; a caixa de texto fica para quando o iPhone não deixar.
+     Numa pergunta, as frases do Claude ficam guardadas nos Gráficos. */
+  function colarResposta(enviado, eraPergunta) {
+    const texto = areaTexto("", "Ou cola aqui à mão", 2);
+    const ler = async () => {
+      if (ultimoPedido && texto.value.trim() === ultimoPedido.texto.trim()) { recusar(texto, "Isto ainda é o pedido. Copia primeiro a resposta do Claude."); return false; }
       const r = Organizar.lerResposta(texto.value, contexto());
-      if (r) confirmarTudo(r, null);
-      else recusar(texto, "Não encontrei alterações neste texto. Copia a resposta toda.");
-      return !!r;
+      const ditos = eraPergunta || /^\W*conselho/im.test(texto.value) ? Organizar.lerConselhos(texto.value) : [];
+      const mudancas = r && (r.novas.length || r.alteracoes.length || (!ditos.length && r.duvidas.length));
+      if (!mudancas && !ditos.length) { recusar(texto, "Não encontrei nada para usar neste texto. Copia a resposta toda."); return false; }
+      if (ditos.length) {
+        const conselho = { data: hoje(), pergunta: (eraPergunta && ultimoPedido && ultimoPedido.pergunta) || "Resposta do Claude", linhas: ditos };
+        if (!await gravar(() => BD.guardarConselho(conselho))) return false;
+      }
+      if (mudancas) confirmarTudo(r, null, ditos);
+      else mostrarConselho();
+      return true;
     };
     texto.addEventListener("paste", () => setTimeout(ler));
     formulario("Resposta do Claude", [
-      el("p", { classe: "nota" }, recado || "Copia a resposta do Claude e volta aqui."),
+      passos(enviado ? 1 : 2),
+      enviado && el("p", { classe: "nota" }, "No Claude, toca em copiar no bloco da resposta e volta aqui. ", el("a", { href: "https://claude.ai/new", target: "_blank", rel: "noopener" }, "Abrir o Claude")),
       navigator.clipboard && navigator.clipboard.readText && el("button", { type: "button", classe: "colar", onclick: async () => {
         try { texto.value = await navigator.clipboard.readText(); } catch { texto.focus(); return; }
         ler();
       } }, icone("colar"), "Colar resposta"),
       texto,
-    ].filter(Boolean), async () => (textoLimpo(texto) && ler() ? null : false), null, "Continuar");
+    ].filter(Boolean), async () => (textoLimpo(texto) && await ler() ? null : false), null, "Continuar");
+  }
+
+  function mostrarConselho() {
+    const c = dados.conselho;
+    abrirJanela(
+      el("h2", { id: "janela-titulo" }, c.pergunta),
+      el("div", { classe: "resposta" }, c.linhas.map((l) => el("p", {}, l))),
+      el("p", { classe: "nota" }, "Fica guardado nos Gráficos."),
+      el("div", { classe: "botoes" }, el("button", { type: "button", classe: "principal", onclick: fecharJanela }, "Fechar")));
   }
 
   function apagarItem(item) {
@@ -1292,29 +1317,60 @@
   }
 
   function ecraGraficos() {
-    const opcao = (nome, exemplo) => el("button", { type: "button", "aria-pressed": String(graficosExemplo === exemplo),
-      onclick: () => { graficosExemplo = exemplo; desenhar(); } }, nome);
     const largura = Math.min(document.documentElement.clientWidth, 720) - 68;
-    const fonte = graficosExemplo ? Exemplo : { dados, hoje: diaActivo() };
     return [
       cabecalho("Gráficos", "graficos"),
-      el("div", { classe: "escolha", role: "group", "aria-label": "Dados a mostrar" }, opcao("Os meus dados", false), opcao("Exemplo", true)),
-      graficosExemplo && el("p", { classe: "efeito" }, `Dados inventados, como se hoje fosse ${L.formatarData(Exemplo.hoje)}. Não se misturam com os teus.`),
-      !graficosExemplo && !(dados.definicoes && dados.metas.length)
+      !(dados.definicoes && dados.metas.length)
         ? el("section", { classe: "vazio" }, el("p", {}, "Importa as tuas metas para veres os teus gráficos."))
-        : [cartaoAnalise(fonte), Graficos.painel(fonte.dados, fonte.hoje, largura)],
+        : [cartaoBalanco(), cartaoClaude(), Graficos.painel(dados, diaActivo(), largura)],
     ].flat();
   }
 
-  // Frases feitas pela app com regras fixas. O botão leva os mesmos números ao Claude.
-  function cartaoAnalise(fonte) {
-    const frases = Organizar.analisar(fonte.dados, fonte.hoje);
-    return el("section", { classe: "widget analise" }, el("h2", {}, "Análise"),
-      el("ul", {}, frases.map(({ tom, metaId, texto }) => {
-        const conteudo = [el("i", { classe: tom }, icone(tom === "bom" ? "certo" : "alerta")), el("span", {}, texto)];
-        return el("li", {}, metaId && !graficosExemplo ? el("a", { href: "#/metas/" + encodeURIComponent(metaId) }, conteudo, icone("voltar")) : el("div", {}, conteudo));
-      })),
-      !graficosExemplo && el("button", { type: "button", classe: "com-claude", onclick: () => pedirAoClaude(() => Organizar.pedidoDeAnalise(dados, diaActivo()), null) }, icone("enviar"), "Analisar com o Claude"));
+  // Como estás, o que fazer a seguir e porquê. Regras fixas, sem internet.
+  function cartaoBalanco() {
+    const h = diaActivo(), b = Organizar.balanco(dados, h), i = b.seguinte;
+    const meta = i && dados.metas.find((m) => m.id === i.metaId);
+    // Uma frase por meta, sem repetir o que já está em "A seguir".
+    const frases = Organizar.analisar(dados, h, 12)
+      .filter((f, n, todas) => f.texto !== "Nada em atraso." && !(i && f.itemId === i.id) && !(f.metaId && todas.slice(0, n).some((o) => o.metaId === f.metaId)))
+      .slice(0, 3);
+    const simbolos = { bom: "certo", mau: "alerta", aviso: "relogio", tempo: "relogio", alvo: "metas" };
+    return el("section", { classe: "widget balanco" },
+      el("div", { classe: "veredicto" },
+        el("div", { classe: "medidor " + b.tom }, aneis([{ chave: "balanco", fraccao: b.real / 100, cor: "var(--tom)" }], { tamanho: 92, grossura: 9, nome: `${b.real}% do ano` }), el("strong", {}, String(b.real), el("small", {}, "%"))),
+        el("div", {}, el("h2", {}, b.titulo), el("p", {}, b.texto))),
+      i && el("div", { classe: "a-seguir " + corDaMeta(meta) },
+        el("a", { href: "#/metas/" + encodeURIComponent(meta.id) }, el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta))),
+          el("span", {}, el("small", { classe: b.dias < 0 ? "atraso" : "" }, `A seguir, ${L.descreverPrazo(i.prazo, h)}`), i.texto), icone("voltar")),
+        el("div", {},
+          el("button", { type: "button", classe: "principal", onclick: () => { if (!dados.contagem) metaDoTempo = meta.id; abrirTempo(); } }, icone("comecar"), "Começar"),
+          el("button", { type: "button", onclick: async () => {
+            if (await marcar(i, true)) avisar("Feito.", ["Anular", () => marcar(dados.itens.find((x) => x.id === i.id), false)]);
+          } }, icone("certo"), "Já fiz"))),
+      frases.length > 0 && el("ul", {}, frases.map(({ tom, metaId, texto }) => {
+        const dela = metaId && dados.metas.find((m) => m.id === metaId);
+        const conteudo = [el("i", { classe: dela ? "simbolo " + corDaMeta(dela) : tom }, icone(dela ? simboloDaMeta(dela) : simbolos[tom])), el("span", {}, texto.replace(/ \([^)]*\):/, ":"))];
+        return el("li", {}, dela ? el("a", { href: "#/metas/" + encodeURIComponent(metaId) }, conteudo, icone("voltar")) : el("div", {}, conteudo));
+      })));
+  }
+
+  // O teu Claude: perguntas prontas e a última resposta, que fica guardada no telefone.
+  function cartaoClaude() {
+    const c = dados.conselho;
+    const perguntar = (pergunta) => pedirAoClaude(() => Organizar.pedidoDeAnalise(dados, diaActivo(), pergunta), null, null, pergunta);
+    return el("section", { classe: "widget claude" },
+      el("div", { classe: "w-topo" }, el("h2", {}, "O teu Claude"), c && el("small", {}, L.formatarData(c.data))),
+      c ? el("div", { classe: "resposta" }, el("small", {}, c.pergunta), c.linhas.map((l) => el("p", {}, l)),
+        el("button", { type: "button", classe: "redondo", "aria-label": "Apagar esta resposta", onclick: () => gravar(() => BD.guardarConselho(null)) }, icone("fechar")))
+        : el("p", { classe: "nota" }, "Escolhe uma pergunta. Ele responde com base nas tuas metas."),
+      el("div", { classe: "perguntas" },
+        [["Como estou?", "Como estou?", "graficos"], ["Esta semana", "O que faço esta semana?", "hoje"], ["Em risco", "O que está em risco?", "alerta"]]
+          .map(([nome, p, simbolo]) => el("button", { type: "button", onclick: () => perguntar(p) }, icone(simbolo), nome)),
+        el("button", { type: "button", onclick: () => {
+          const texto = areaTexto("", "Ex.: consigo acabar tudo até Março?", 3);
+          formulario("Pergunta ao Claude", texto, async () => { const p = textoLimpo(texto); if (!p) return false; perguntar(p.slice(0, 600)); return null; }, null, "Continuar");
+        } }, icone("editar"), "Outra")),
+      el("button", { type: "button", classe: "ligacao", onclick: () => colarResposta(null, true) }, icone("colar"), "Já tenho a resposta, colar"));
   }
 
   // No iPhone abre o menu de partilha; no computador descarrega o ficheiro.
@@ -1399,7 +1455,7 @@
         opcao("lixo", 8, "Apagar tudo", "Exporta primeiro", { classe: "perigosa", accao: () => confirmar("Apagar tudo?",
           `Metas, actividades, tempos, meses e perfil serão apagados deste aparelho. ${dados.ultimaCopia ? `A última cópia é de ${L.formatarData(dados.ultimaCopia)}.` : "Ainda não fizeste nenhuma cópia."} Não dá para desfazer.`,
           "Apagar tudo", () => gravar(BD.apagarTudo, "Tudo apagado.")) })),
-      el("p", { classe: "nota rodape" }, "Metas 2027, versão 8", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
+      el("p", { classe: "nota rodape" }, "Metas 2027, versão 9", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
     ];
   }
 

@@ -364,18 +364,67 @@ dialog textarea:focus { outline: 0; border-color: var(--accao); }
 .repete .icone { width: 14px; height: 14px; }
 .ligacao { width: 100%; margin-top: 8px; background: none; color: var(--accao); }
 .so-leitor { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.analise ul { list-style: none; margin: 6px 0 0; padding: 0; }
-main > .analise { margin: 10px 0; }
-.analise li + li { border-top: 1px solid var(--linha); }
-.analise li > * { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 0; color: inherit; text-decoration: none; font-size: 16px; line-height: 1.3; }
-.analise span { flex: 1; min-width: 0; }
-.analise li > a > .icone { width: 16px; height: 16px; flex: none; color: var(--suave); transform: scaleX(-1); }
-.analise i { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 50%; background: var(--f-azul); color: var(--t-azul); }
-.analise i .icone { width: 17px; height: 17px; }
-.analise i.mau { background: var(--f-coral); color: var(--t-coral); }
-.analise i.bom { background: var(--f-verde); color: var(--t-verde); }
-.com-claude { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; margin-top: 10px; }
-.com-claude .icone { width: 19px; height: 19px; }
+
+/* Gráficos: como estás e o que fazer a seguir */
+main > :is(.balanco, .claude) { margin: 10px 0; }
+.veredicto { display: flex; align-items: center; gap: 18px; }
+.veredicto h2 { font-size: 25px; line-height: 1.15; letter-spacing: -.025em; }
+.veredicto p { margin: 4px 0 0; color: var(--suave); line-height: 1.35; }
+.medidor { --tom: var(--w-azul); position: relative; flex: none; display: grid; place-items: center; width: 92px; height: 92px; }
+.medidor.mau { --tom: var(--w-coral); }
+.medidor.bom { --tom: var(--w-verde); }
+.medidor .aneis { position: absolute; inset: 0; width: 100%; height: 100%; }
+.medidor strong { font-size: 27px; font-weight: 600; letter-spacing: -.04em; }
+.medidor small { display: inline; font-size: 14px; font-weight: 500; }
+.a-seguir { margin-top: 18px; padding: 14px; border-radius: 26px; background: color-mix(in srgb, var(--cor) 11%, var(--w-cartao)); }
+.a-seguir > a { display: flex; align-items: center; gap: 12px; color: inherit; text-decoration: none; font-weight: 600; font-size: 17px; line-height: 1.25; }
+.a-seguir a > span { flex: 1; min-width: 0; }
+.a-seguir small { display: block; margin-bottom: 2px; font-size: 14px; font-weight: 500; }
+.a-seguir small.atraso { color: var(--t-coral); }
+.a-seguir .simbolo { width: 44px; height: 44px; }
+.a-seguir .simbolo .icone { width: 23px; height: 23px; }
+.a-seguir a > .icone, .balanco li > a > .icone { width: 16px; height: 16px; flex: none; color: var(--suave); transform: scaleX(-1); }
+.a-seguir > div { display: flex; gap: 8px; margin-top: 14px; }
+.a-seguir button { flex: 1; min-width: 0; padding: 0 8px; min-height: 46px; border-radius: 23px; font-size: 16px; white-space: nowrap; }
+.a-seguir button:not(.principal) { background: var(--w-cartao); }
+.a-seguir button .icone { width: 18px; height: 18px; margin-right: 6px; vertical-align: -4px; stroke-width: 2; }
+.balanco ul { list-style: none; margin: 10px 0 -8px; padding: 0; }
+.balanco li + li { border-top: 1px solid var(--linha); }
+.balanco li > * { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 9px 0; color: inherit; text-decoration: none; font-size: 16px; line-height: 1.3; }
+.balanco li span { flex: 1; min-width: 0; }
+.balanco li i { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--f-azul); color: var(--t-azul); }
+.balanco li i.simbolo { background: var(--cor); color: #fff; }
+.balanco li i .icone { width: 18px; height: 18px; }
+.balanco li i.mau { background: var(--f-coral); color: var(--t-coral); }
+.balanco li i.bom { background: var(--f-verde); color: var(--t-verde); }
+.barra-meta .nome small { float: right; margin-left: 10px; line-height: 21px; }
+.barra-meta .nome small.atraso { color: var(--t-coral); }
+.por-vir { margin: 18px 20px 4px; }
+
+/* O teu Claude */
+.claude .w-topo small { font-weight: 400; }
+.claude > .nota { margin: 4px 0 0; }
+.resposta { position: relative; margin: 12px 0 4px; padding: 14px 16px; border-radius: 24px; background: var(--f-azul); }
+.resposta > small { display: block; margin: 0 40px 6px 0; font-weight: 600; color: var(--t-azul); }
+.resposta p { margin: 0; line-height: 1.4; overflow-wrap: anywhere; }
+.resposta p + p { margin-top: 8px; }
+.resposta .redondo { position: absolute; top: 2px; right: 2px; background: none; }
+.resposta .redondo .icone { width: 18px; height: 18px; }
+.perguntas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.perguntas button { display: flex; text-align: left; align-items: center; gap: 9px; min-height: 50px; padding: 0 14px; border-radius: 25px; font-size: 15px; font-weight: 500; }
+.perguntas .icone { width: 19px; height: 19px; flex: none; color: var(--t-azul); }
+.nota a { color: var(--t-azul); }
+.claude > .ligacao { width: auto; display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 6px 0 -8px; padding: 0; border: 0; background: none; color: var(--t-azul); font-size: 15px; font-weight: 500; }
+.claude > .ligacao .icone { width: 18px; height: 18px; }
+.passos { display: grid; grid-template-columns: repeat(3, 1fr); margin: 16px 0 14px; padding: 0; list-style: none; font-size: 14px; text-align: center; color: var(--suave); }
+.passos li { position: relative; display: grid; justify-items: center; align-content: start; gap: 6px; line-height: 1.25; }
+.passos li + li::before { content: ""; position: absolute; top: 15px; right: calc(50% + 22px); width: calc(100% - 44px); height: 2px; border-radius: 1px; background: var(--linha); }
+.passos i { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--w-cinza); font-style: normal; font-weight: 600; }
+.passos .icone { width: 17px; height: 17px; stroke-width: 2.2; }
+.passos .agora { color: var(--tinta); font-weight: 600; }
+.passos .agora i { background: var(--w-azul); color: #fff; }
+.passos .feito i { background: var(--f-verde); color: var(--t-verde); }
+.passos .feito + li::before { background: var(--t-verde); opacity: .5; }
 dialog:is(:has(.propostas), .com-teclado) .botoes { position: sticky; bottom: calc(-1 * var(--fundo-folha)); margin: 8px -20px calc(-1 * var(--fundo-folha)); padding: 14px 20px var(--fundo-folha); background: linear-gradient(transparent, var(--w-cartao) 12px); }
 @media (max-width: 359px) {
   .proposta-campos { grid-template-columns: 1fr; }

@@ -93,15 +93,15 @@ const Graficos = (function () {
   function progressoPorMeta(d, hoje) {
     const linhas = L.ordenarMetas(d.metas, d.itens).map((m) => {
       const itens = d.itens.filter((i) => i.metaId === m.id);
-      return { m, p: L.percentagem(L.progressoMeta(itens)), previsto: L.percentagem(L.progressoPrevisto(itens, hoje)), feitos: itens.filter((i) => i.feito).length, total: itens.length };
+      return { m, p: L.percentagem(L.progressoMeta(itens)), previsto: L.percentagem(L.progressoPrevisto(itens, hoje)), feitos: itens.filter((i) => i.feito).length, total: itens.length, proximo: L.proximaAccao(itens) };
     });
     const emDia = linhas.filter(({ m }) => !d.itens.some((i) => i.metaId === m.id && !i.feito && i.prazo < hoje)).length;
-    return cartao({ titulo: "Metas em dia", valor: emDia, unidade: ` de ${linhas.length}`, nota: "O traço marca onde devias estar hoje." },
-      el("div", {}, linhas.map(({ m, p, previsto, feitos, total }) => {
+    return cartao({ titulo: "Metas em dia", valor: emDia, unidade: ` de ${linhas.length}`, nota: linhas.some((l) => l.previsto > 0) ? "O traço marca onde devias estar hoje." : null },
+      el("div", {}, linhas.map(({ m, p, previsto, feitos, total, proximo }) => {
         const cheio = el("span"), marca = el("i");
         cheio.style.width = p + "%";
         marca.style.left = previsto + "%";
-        return comDica(el("div", { classe: "barra-meta " + corDaMeta(m) }, el("span", { classe: "nome" }, m.nome),
+        return comDica(el("div", { classe: "barra-meta " + corDaMeta(m) }, el("span", { classe: "nome" }, m.nome.replace(/\s*\(.+\)$/, ""), proximo && el("small", { classe: L.estaAtrasado(proximo, hoje) ? "atraso" : "" }, L.estaAtrasado(proximo, hoje) ? "em atraso" : "até " + L.formatarData(proximo.prazo))),
           el("div", { classe: "calibre" }, el("div", { classe: "barra" }, cheio), previsto > 0 && marca), el("strong", {}, p + "%")),
         m.nome, [`Feito: ${p}%`, `Previsto: ${previsto}%`, `${feitos} de ${total} itens`]);
       })),
@@ -118,6 +118,9 @@ const Graficos = (function () {
     const y = (v) => topo + (1 - v) * alto;
     const caminho = (lista, k) => lista.map((p, i) => `${i ? "L" : "M"}${x(p.data).toFixed(1)} ${y(p[k]).toFixed(1)}`).join("");
     const ultimo = reais[reais.length - 1];
+    // Os marcos aparecem na linha do previsto, com a cor da meta. Cheios quando estão feitos.
+    const marcos = d.itens.filter((i) => i.tipo === "marco" && i.prazo >= inicio && i.prazo <= fim).map((i) =>
+      ({ i, meta: d.metas.find((m) => m.id === i.metaId), planeado: L.progressoGlobal(d.metas, d.itens.map((o) => ({ metaId: o.metaId, pontos: o.pontos, feito: o.prazo <= i.prazo }))) }));
     const guia = svg("line", { y1: topo, y2: topo + alto, stroke: "var(--contorno)", visibility: "hidden" });
 
     const s = svg("svg", { width: largura, height: topo + alto + 26, role: "img",
@@ -133,6 +136,7 @@ const Graficos = (function () {
       ultimo && svg("path", { d: `${caminho(reais, "real")}L${x(ultimo.data)} ${y(0)}L${x(reais[0].data)} ${y(0)}Z`, fill: "url(#area-ano)", class: "area" }),
       ultimo && svg("path", { d: caminho(reais, "real"), fill: "none", stroke: "var(--c1)", "stroke-width": 3.2, "stroke-linejoin": "round", "stroke-linecap": "round", pathLength: 1, class: "linha-real" }),
       ultimo && reais.length > 1 && svg("path", { d: caminho(reais, "real"), pathLength: 1, class: "brilho" }),
+      marcos.map(({ i, meta, planeado }) => svg("circle", { cx: x(i.prazo), cy: y(planeado), r: 4.5, stroke: "var(--cor)", "stroke-width": 2.4, fill: i.feito ? "var(--cor)" : "var(--w-cartao)", class: corDaMeta(meta) })),
       guia,
       ultimo && svg("circle", { cx: x(ultimo.data), cy: y(ultimo.real), r: 6, class: "onda" }),
       ultimo && svg("circle", { cx: x(ultimo.data), cy: y(ultimo.real), r: 6, fill: "var(--folha)", stroke: "var(--c1)", "stroke-width": 3.2, class: "ponto" }));
@@ -143,7 +147,7 @@ const Graficos = (function () {
       const p = pontos.reduce((a, b) => (Math.abs(x(b.data) - px) < Math.abs(x(a.data) - px) ? b : a));
       guia.setAttribute("x1", x(p.data)); guia.setAttribute("x2", x(p.data)); guia.setAttribute("visibility", "visible");
       mostrarDica(r.left + x(p.data), r.top + y(Math.max(p.planeado, p.real || 0)), L.formatarData(p.data),
-        [p.real === null ? null : `Real: ${pct(p.real)}`, `Previsto: ${pct(p.planeado)}`].filter(Boolean));
+        [p.real === null ? null : `Real: ${pct(p.real)}`, `Previsto: ${pct(p.planeado)}`, ...marcos.filter(({ i }) => Math.abs(L.diasEntre(i.prazo, p.data)) <= 3).map(({ i }) => i.texto)].filter(Boolean));
     };
     s.addEventListener("pointermove", seguir);
     s.addEventListener("pointerdown", seguir);
@@ -153,11 +157,11 @@ const Graficos = (function () {
     const ate = (data) => pontos.filter((p) => p.data <= data).pop();
     const real = L.percentagem(L.progressoGlobal(d.metas, d.itens));
     const previsto = L.percentagem(L.previstoGlobal(d.metas, d.itens, hoje));
-    const diferenca = real - previsto;
+    const diferenca = real - previsto, mes = Organizar.objectivoDoMes(d, hoje);
     const distancia = Math.abs(diferenca) === 1 ? "1 ponto" : `${Math.abs(diferenca)} pontos`;
-    return cartao({ titulo: "O meu ano", valor: real, unidade: "%", nota: `Previsto para hoje: ${previsto}%`,
+    return cartao({ titulo: "O meu ano", valor: real, unidade: "%", nota: previsto > 0 ? `Previsto para hoje: ${previsto}%` : `Objectivo para o fim de ${mes.nome}: ${mes.alvo}%`,
       etiqueta: !ultimo ? null : diferenca > 0 ? [`${distancia} à frente`, "concluida"] : diferenca < 0 ? [`${distancia} atrás`, "atrasada"] : ["Em dia", "curso"] },
-      el("div", {}, s, legenda([["Real", "var(--c1)", true], ["Previsto", "var(--contorno)", true]])),
+      el("div", {}, s, legenda([["Feito", "var(--c1)", true], ["Previsto", "var(--contorno)", true], ["Marco", "var(--suave)"]])),
       ["Até ao fim de", "Real", "Previsto"], fins.map(([nome, data]) => {
         const p = ate(data);
         return [nome, data.slice(0, 7) > hoje.slice(0, 7) || p.real === null && !ultimo ? "" : pct((p.real === null ? ultimo : p).real), pct(p.planeado)];
@@ -259,7 +263,6 @@ const Graficos = (function () {
     const soma = L.minutosPorMeta(d.tempos);
     const metas = d.metas.filter((m) => soma[m.id]).sort((a, b) => soma[b.id] - soma[a.id]);
     const total = metas.reduce((t, m) => t + soma[m.id], 0);
-    if (!total) return cartao({ titulo: "Tempo por meta", nota: "Ainda não registaste tempo. Fazes isso no ecrã Hoje." }, null);
     const r = 56, volta = 2 * Math.PI * r, folga = metas.length > 1 ? 3 : 0;
     let feito = 0;
     const centro = svg("text", { x: 70, y: 73, "text-anchor": "middle", class: "total" }, L.formatarMinutos(total));
@@ -303,15 +306,19 @@ const Graficos = (function () {
   }
 
   function painel(d, hoje, largura) {
+    const temTempo = d.tempos.length > 0, temFeitos = d.itens.some((i) => i.feito);
+    const falta = !temTempo && !temFeitos ? "O tempo e os dias activos aparecem aqui assim que começares."
+      : !temTempo ? "O tempo aparece aqui depois da primeira sessão." : !temFeitos ? "Os dias activos aparecem aqui quando concluíres a primeira tarefa." : null;
     return [
       evolucaoDoAno(d, hoje, largura),
       progressoPorMeta(d, hoje),
-      tempoSemanal(d, hoje, largura),
-      tempoPorMeta(d),
-      diasComProgresso(d, hoje, largura),
+      // Sem registos, estes gráficos só mostravam zeros.
+      ...(temTempo ? [tempoSemanal(d, hoje, largura), tempoPorMeta(d)] : []),
+      temFeitos && diasComProgresso(d, hoje, largura),
       cargaPorMes(d, hoje, largura),
       pesoDasMetas(d),
-    ];
+      falta && el("p", { classe: "nota ao-centro por-vir" }, falta),
+    ].filter(Boolean);
   }
 
   return { painel, esconderDica };

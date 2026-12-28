@@ -260,7 +260,7 @@
       ...(linhas.length ? ["Lista (código, tarefa, meta, data):", ...linhas.slice(0, MAXIMO).map((l) => linhaDaLista(l, codigos, codigosMetas, hoje))] : [])].join("\n");
   }
 
-  function pedidoDeAnalise(d, hoje) {
+  function pedidoDeAnalise(d, hoje, pergunta = "Como estou e o que faço esta semana?") {
     const codigosMetas = darCodigos(d.metas.map((m) => m.id));
     const linhas = porFazer(d.itens, hoje), codigos = darCodigos(linhas.map((l) => l.id));
     const semana = L.tempoDaSemana(d.tempos, hoje);
@@ -274,14 +274,16 @@
       const atrasadas = suas.filter((l) => l.itens[0].prazo < hoje).slice(0, 3);
       return [...atrasadas, ...suas.filter((l) => l.itens[0].prazo >= hoje).slice(0, 2)];
     });
-    return ["Diz-me em 3 frases curtas o que está bem, o que está em risco e o que fazer esta semana.",
-      "Depois, se fizer sentido mudar algo, junta um bloco de código, uma alteração por linha, nestes formatos:", FORMATO, "",
+    return [`Pergunta: ${pergunta}`, "", "Responde só com um bloco de código, para eu copiar tudo de uma vez:",
+      "conselho frase curta e concreta (2 a 4 linhas destas)",
+      "Só se fizer sentido mudar algo, junta uma alteração por linha, nestes formatos:", FORMATO, "",
       `Hoje: ${hoje}. Limite: ${L.formatarMinutos(d.definicoes.limiteSemanal)} por semana.`, ...metas, "Lista (código, tarefa, meta, data):",
       ...escolhidas.map((l) => linhaDaLista(l, codigos, codigosMetas, hoje))].join("\n");
   }
 
   /* Lê a resposta. Devolve null se não houver lá nenhuma alteração.
      novas: tarefas a criar; alteracoes: sobre as que existem; duvidas: linhas que não deu para aplicar. */
+  const CONSELHO = /^conselhos?\s*[:.-]?\s+(.{3,})$/i;
   function lerResposta(texto, { metas, itens = [], hoje, fim }) {
     const t = String(texto).slice(0, 60000).replace(/\u00a0/g, " ").replace(/\r/g, "");
     const blocos = [...t.matchAll(/```[^\n]*\n([\s\S]*?)(?:```|$)/g)].map((m) => m[1]);
@@ -298,6 +300,7 @@
 
     for (const linha of linhas.slice(0, 200)) {
       if (novas.length + alteracoes.length >= MAXIMO) { duvidas.push({ linha, razao: "passou o máximo de " + MAXIMO }); continue; }
+      if (CONSELHO.test(linha)) continue; // lido em lerConselhos
       const nova = linha.match(/^(?:\+|(?:nova|novo|criar)\s*:?(?=\s[^|]*\|))\s*(.+)$/i);
       if (nova) {
         const partes = nova[1].split("|").map((p) => p.trim());
@@ -344,6 +347,16 @@
     return novas.length || alteracoes.length || duvidas.length ? { novas, alteracoes, duvidas } : null;
   }
 
+  // As frases do Claude. Se ele não usar o formato pedido, ficam as frases fora do bloco.
+  function lerConselhos(texto) {
+    const t = String(texto).slice(0, 60000).replace(/\u00a0/g, " ").replace(/\r/g, "");
+    const limpar = (lista) => lista.map((l) => l.replace(/^\s*(?:#+|[-*•>]|\d{1,2}[.)])\s+/, "").replace(/[`*_]{1,3}/g, "").trim()).filter(Boolean);
+    const cortar = (l) => (l.length > 280 ? l.slice(0, 279).trimEnd() + "…" : l);
+    const ditos = limpar(t.split("\n")).map((l) => l.match(CONSELHO)).filter(Boolean).map((m) => m[1]);
+    const soltas = () => limpar(t.replace(/```[\s\S]*?(?:```|$)/g, "").split("\n")).filter((l) => l.length >= 25);
+    return (ditos.length ? ditos : soltas()).slice(0, 6).map((l) => cortar(l[0].toUpperCase() + l.slice(1)));
+  }
+
   // Junta o que foi confirmado num só passo: o que gravar, o que apagar e como voltar atrás.
   function prepararAlteracoes(alteracoes, novos, itens, hoje) {
     const actuais = new Map(itens.map((i) => [i.id, i])), mudados = new Map(), apagar = new Set();
@@ -377,7 +390,7 @@
   function analisar(d, hoje, quantas = 4) {
     const { inicio, limiteSemanal } = d.definicoes;
     const frases = [];
-    const junta = (ordem, tom, meta, texto) => frases.push({ ordem, tom, metaId: meta ? meta.id : null, texto });
+    const junta = (ordem, tom, meta, texto, itemId = null) => frases.push({ ordem, tom, metaId: meta ? meta.id : null, texto, itemId });
     const semana = L.periodo("semana", hoje), tempo = L.tempoDaSemana(d.tempos, hoje), plano = L.minutosPlaneados(d.horasPlaneadas, hoje);
     const diaN = L.diasEntre(semana.de < inicio ? inicio : semana.de, hoje);
 
@@ -388,11 +401,11 @@
       const atrasados = porFazer.filter((i) => L.estaAtrasado(i, hoje)).sort((a, b) => (a.prazo < b.prazo ? -1 : 1));
       if (atrasados.length) {
         const dias = L.diasEntre(atrasados[0].prazo, hoje);
-        junta(1000 + dias, "mau", m, `${m.nome}: ${vezes(atrasados.length, "coisa", "coisas")} em atraso, a mais antiga há ${duracao(dias)}.`);
+        junta(1000 + dias, "mau", m, `${m.nome}: ${vezes(atrasados.length, "coisa", "coisas")} em atraso, a mais antiga há ${duracao(dias)}.`, atrasados.length === 1 ? atrasados[0].id : null);
       }
       const marco = porFazer.filter((i) => i.tipo === "marco" && i.prazo >= hoje).sort((a, b) => (a.prazo < b.prazo ? -1 : 1))[0];
       const falta = marco && L.diasEntre(hoje, marco.prazo);
-      if (marco && falta <= 14) junta(700 - falta, "aviso", m, falta === 0 ? `Termina hoje: ${marco.texto}.` : `${falta === 1 ? "Falta" : "Faltam"} ${vezes(falta, "dia", "dias")} para: ${marco.texto}.`);
+      if (marco && falta <= 14) junta(700 - falta, "aviso", m, falta === 0 ? `Termina hoje: ${marco.texto}.` : `${falta === 1 ? "Falta" : "Faltam"} ${vezes(falta, "dia", "dias")} para: ${marco.texto}.`, marco.id);
       if (diaN >= 3 && plano[m.id] > 0) {
         const feito = tempo.porMeta[m.id] || 0;
         if (feito < plano[m.id] / 2) junta(500 + plano[m.id] - feito, "aviso", m, `${m.nome}: ${L.formatarMinutos(feito)} esta semana, para um plano de ${L.formatarMinutos(plano[m.id])}.`);
@@ -409,8 +422,37 @@
     const real = L.percentagem(L.progressoGlobal(d.metas, d.itens)), previsto = L.percentagem(L.previstoGlobal(d.metas, d.itens, hoje));
     if (real > previsto) junta(310, "bom", null, `Vais ${vezes(real - previsto, "ponto", "pontos")} à frente do previsto.`);
     if (!frases.some((f) => f.tom !== "bom")) junta(200, "bom", null, "Nada em atraso.");
-    return frases.sort((a, b) => b.ordem - a.ordem).slice(0, quantas).map(({ tom, metaId, texto }) => ({ tom, metaId, texto }));
+    const doPlano = Object.values(plano).reduce((s, m) => s + m, 0);
+    if (doPlano > tempo.total) junta(250, "tempo", null, tempo.total ? `Esta semana: ${L.formatarMinutos(tempo.total)} de ${L.formatarMinutos(doPlano)} planeados.` : `Esta semana pede ${L.formatarMinutos(doPlano)} de trabalho.`);
+    const mes = objectivoDoMes(d, hoje);
+    if (mes.quantos) junta(240, "alvo", null, `Até ao fim de ${mes.nome}: ${vezes(mes.quantos, "marco", "marcos")} por fazer, para chegares aos ${mes.alvo}%.`);
+    return frases.sort((a, b) => b.ordem - a.ordem).slice(0, quantas).map(({ tom, metaId, texto, itemId }) => ({ tom, metaId, texto, itemId }));
   }
 
-  return { organizar, paraGuardar, mexeNaLista, pedidoDeAlteracoes, pedidoDeAnalise, lerResposta, prepararAlteracoes, anular, analisar, sugerirMeta };
+  // Onde o ano fica se cumprires tudo o que vence até ao fim deste mês.
+  function objectivoDoMes(d, hoje) {
+    const fim = L.fimDoMes(hoje);
+    return { nome: L.MESES_COMPLETOS[Number(hoje.slice(5, 7)) - 1], quantos: d.itens.filter((i) => i.tipo === "marco" && !i.feito && i.prazo <= fim).length,
+      alvo: L.percentagem(L.progressoGlobal(d.metas, d.itens.map((i) => Object.assign({}, i, { feito: i.feito || i.prazo <= fim })))) };
+  }
+
+  // A resposta curta a "como estou?" e a próxima coisa a fazer.
+  function balanco(d, hoje) {
+    const porFazerJa = L.ordenarItens(d.itens.filter((i) => !i.feito)), atrasados = porFazerJa.filter((i) => L.estaAtrasado(i, hoje));
+    const real = L.percentagem(L.progressoGlobal(d.metas, d.itens)), previsto = L.percentagem(L.previstoGlobal(d.metas, d.itens, hoje));
+    const seguinte = porFazerJa[0] || null;
+    const base = { real, previsto, seguinte, dias: seguinte ? L.diasEntre(hoje, seguinte.prazo) : null };
+    const diz = (tom, titulo, texto) => Object.assign(base, { tom, titulo, texto });
+    if (!d.itens.length) return diz("inicio", "Sem tarefas", "Junta a primeira no botão +.");
+    if (!seguinte) return diz("bom", "Tudo feito", "Cumpriste todas as metas do ano.");
+    if (atrasados.length) return diz("mau", vezes(atrasados.length, "coisa em atraso", "coisas em atraso"), atrasados.length === 1 ? "Resolve-a e voltas a estar em dia." : "Começa pela mais antiga.");
+    if (!d.tempos.length && !d.itens.some((i) => i.feito)) {
+      const marcos = d.itens.filter((i) => i.tipo === "marco").length;
+      return diz("inicio", "Pronto para começar", `${vezes(marcos, "marco", "marcos")} em ${vezes(d.metas.length, "meta", "metas")}, até Dezembro.`);
+    }
+    if (real > previsto) return diz("bom", "Vais à frente", `${vezes(real - previsto, "ponto", "pontos")} acima do previsto para hoje.`);
+    return diz("bom", "Estás em dia", "Nada em atraso. Continua assim.");
+  }
+
+  return { organizar, paraGuardar, mexeNaLista, pedidoDeAlteracoes, pedidoDeAnalise, lerResposta, lerConselhos, prepararAlteracoes, anular, analisar, objectivoDoMes, balanco, sugerirMeta };
 });

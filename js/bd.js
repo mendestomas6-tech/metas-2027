@@ -47,15 +47,16 @@ const BD = (function () {
       pedido.onsuccess = () => resolver(pedido.result);
       pedido.onerror = () => falhar(pedido.error);
     });
-    const [metas, itens, emEspera, tempos, meses, definicoes, horasPlaneadas, ultimaCopia, perfil, contagem] = await Promise.all([
+    const [metas, itens, emEspera, tempos, meses, definicoes, horasPlaneadas, ultimaCopia, perfil, contagem, conselho] = await Promise.all([
       ...LISTAS.map((nome) => ler(t.objectStore(nome).getAll())),
       ler(t.objectStore("geral").get("definicoes")),
       ler(t.objectStore("geral").get("horasPlaneadas")),
       ler(t.objectStore("geral").get("ultimaCopia")),
       ler(t.objectStore("geral").get("perfil")),
       ler(t.objectStore("geral").get("contagem")),
+      ler(t.objectStore("geral").get("conselho")),
     ]);
-    return { metas, itens, emEspera, tempos, meses, definicoes, horasPlaneadas: horasPlaneadas || [], ultimaCopia: ultimaCopia || null, perfil: perfil || null, contagem: contagem || null };
+    return { metas, itens, emEspera, tempos, meses, definicoes, horasPlaneadas: horasPlaneadas || [], ultimaCopia: ultimaCopia || null, perfil: perfil || null, contagem: contagem || null, conselho: conselho || null };
   }
 
   function substituirTudo(dados) {
@@ -73,6 +74,8 @@ const BD = (function () {
 
   const guardarCopia = (data) => alterar(["geral"], (lista) => lista("geral").put(data, "ultimaCopia"));
   const guardarPerfil = (perfil) => alterar(["geral"], (lista) => lista("geral").put(perfil, "perfil"));
+  // O que o Claude respondeu da última vez: { data, pergunta, linhas }, ou null para apagar.
+  const guardarConselho = (conselho) => alterar(["geral"], (lista) => lista("geral").put(conselho, "conselho"));
   const guardarContagem = (contagem) => alterar(["geral"], (lista) => lista("geral").put(contagem, "contagem"));
   // Fecha a contagem e regista o tempo na mesma operação, para nunca ficar registado duas vezes.
   const fecharContagem = (tempo) => alterar(["geral", "tempos"], (lista) => {
@@ -101,5 +104,5 @@ const BD = (function () {
     });
   }
 
-  return { lerTudo, substituirTudo, guardarCopia, guardarPerfil, guardarContagem, fecharContagem, apagarTudo, guardar, guardarVarios, mudarItens, apagar, apagarVarios, apagarMeta };
+  return { lerTudo, substituirTudo, guardarCopia, guardarPerfil, guardarConselho, guardarContagem, fecharContagem, apagarTudo, guardar, guardarVarios, mudarItens, apagar, apagarVarios, apagarMeta };
 })();
