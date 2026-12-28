@@ -259,6 +259,17 @@
     return linha ? linha.minutos : {};
   }
 
+  /* Contagem decrescente: { id, metaId, minutos, data, fim, resta }.
+     A correr, vale a hora a que acaba (fim); em pausa, o que falta (resta). Assim continua certa com a app fechada. */
+  function restaDaContagem(c, agora) {
+    return Math.max(0, Math.min(c.minutos * 60000, c.fim ? c.fim - agora : c.resta));
+  }
+  const minutosContados = (c, agora) => Math.floor((c.minutos * 60000 - restaDaContagem(c, agora)) / 60000);
+  function relogioDaContagem(ms) {
+    const s = Math.ceil(ms / 1000);
+    return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  }
+
   function formatarMinutos(m) {
     const h = Math.floor(m / 60), r = m % 60;
     if (!h) return `${r} min`;
@@ -456,7 +467,7 @@
     formatarData, descreverPrazo,
     estaAtrasado, progressoMeta, progressoGlobal, percentagem, estadoMeta, ordenarItens, proximaAccao, ordenarMetas,
     evolucao, itensPorMes, diasActivos, minutosPorMeta, progressoPrevisto, previstoGlobal, tempoPorSemana,
-    VISTAS, MESES_COMPLETOS, periodo, itensDoPeriodo, tempoDaSemana, minutosPlaneados, formatarMinutos, diasComMovimento,
+    VISTAS, MESES_COMPLETOS, periodo, itensDoPeriodo, tempoDaSemana, minutosPlaneados, formatarMinutos, restaDaContagem, minutosContados, relogioDaContagem, diasComMovimento,
     mesVazio, copiarPorFazer, dadosParaExportar, precisaDeCopia,
     PONTOS_DA_SERIE, datasDaSerie, formatarPontos, calendario,
     limparTestes, validarDados,

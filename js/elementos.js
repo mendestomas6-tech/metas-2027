@@ -49,6 +49,8 @@ const Elementos = (function () {
     colar: "M9 5H6v15h12V5h-3M9 3.500h6v3.500H9zM9 12h6M9 15.500h4",
     enviar: "M20 4 3.500 10.500l6.500 3 3 6.500zM10 13.500 20 4",
     fechar: "M7 7l10 10M17 7 7 17",
+    comecar: "M8 5.500v13L18.500 12Z",
+    pausa: "M9 6v12M15 6v12",
     mais: "M12 5v14M5 12h14",
     // Símbolos das metas
     livro: "M12 7c-2-1.6-4.6-2-8-2v13c3.4 0 6 .5 8 2 2-1.5 4.6-2 8-2V5c-3.4 0-6 .4-8 2zM12 7v13",

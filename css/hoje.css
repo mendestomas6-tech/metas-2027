@@ -268,11 +268,43 @@ dialog h2:focus { outline: 0; }
 [aria-pressed="true"] > .anel { color: #fff; }
 [aria-pressed="true"] > .anel::before { transform: none; opacity: 1; }
 .tempos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.tempos button { padding: 14px 0 13px; border: 0; border-radius: 28px; corner-shape: superellipse(1.35); background: color-mix(in srgb, var(--cor) 13%, var(--w-cartao)); transition: transform .15s, background .25s, color .15s; }
-.tempos button:active { transform: scale(.96); background: var(--cor); color: #fff; }
+.tempos button { padding: 14px 0 13px; border: 0; border-radius: 28px; corner-shape: superellipse(1.35); background: var(--w-cinza); transition: transform .15s, background .25s, box-shadow .2s; }
+.tempos button:active { transform: scale(.96); }
+.tempos [aria-pressed="true"] { background: color-mix(in srgb, var(--cor) 13%, var(--w-cartao)); box-shadow: inset 0 0 0 2.5px var(--cor); }
 .tempos strong { display: block; font-size: 32px; line-height: 1.1; font-weight: 600; letter-spacing: -.035em; }
 .tempos small { font-weight: 500; }
-.tempos button:active small { color: inherit; }
+.comecar { position: sticky; z-index: 1; bottom: 0; margin-top: -10px; padding: 12px 0 4px; background: linear-gradient(transparent, var(--w-cartao) 12px); }
+.comecar .tempos { margin-bottom: 14px; }
+.comecar > button, .contagem + .botoes button { min-height: 56px; border-radius: 28px; font-size: 18px; }
+.comecar > button { width: 100%; }
+.principal > .icone { width: 20px; height: 20px; margin-right: 8px; vertical-align: -4px; stroke-width: 2; fill: currentColor; }
+.ja-feito { display: block; min-height: 44px; margin: 0 auto; padding: 0 14px; border: 0; background: none; color: var(--t-azul); font-size: 15px; font-weight: 500; }
+.ja-feito + .ultimo { margin-top: 2px; padding-top: 6px; border-top: 1px solid var(--linha); }
+
+/* Contagem decrescente */
+.contagem { position: relative; width: min(264px, 70vw, 44vh); aspect-ratio: 1; margin: 10px auto 26px; }
+.contagem svg:first-child { display: block; width: 100%; height: 100%; }
+.contagem .calha { opacity: .16; }
+.arco-contagem { transition: stroke-dashoffset .3s linear; }
+.contagem > div { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 2px; }
+.contagem > div .icone { width: 26px; height: 26px; color: var(--cor); stroke-width: 1.6; }
+.contagem strong { font-size: clamp(42px, 15vw, 62px); line-height: 1.05; font-weight: 600; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.contagem small { font-size: 15px; font-weight: 500; }
+.nota-contagem { margin: 14px 0 0; text-align: center; }
+.contagem.feita { width: 104px; margin: 14px auto 18px; }
+.contagem.feita i { display: grid; place-items: center; height: 100%; border-radius: 50%; background: var(--cor); color: #fff; animation: chegar .5s var(--suave-mov); }
+.contagem.feita .icone { width: 48px; height: 48px; stroke-width: 2.2; }
+.ao-centro { text-align: center; }
+#contagem { display: flex; align-items: center; gap: 10px; flex: 0 1 492px; min-height: 48px; margin: 0; padding: 6px 18px 6px 7px; border: 0; border-radius: 24px; background: var(--w-cartao); box-shadow: 0 6px 26px rgb(0 0 0 / .1), inset 0 0 0 .5px rgb(0 0 0 / .06); font-size: 15px; font-weight: 500; text-align: left; }
+#contagem[hidden] { display: none; }
+#contagem i { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--cor); color: #fff; }
+#contagem i .icone { width: 19px; height: 19px; stroke-width: 1.6; }
+#contagem span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#contagem b { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.com-contagem #barra { flex-wrap: wrap; padding-inline: max(16px, calc(50vw - 246px)); }
+.com-contagem #contagem { flex-basis: 100%; max-width: 492px; }
+.com-contagem main { padding-bottom: calc(174px + env(safe-area-inset-bottom)); }
+.com-contagem #aviso { bottom: calc(158px + env(safe-area-inset-bottom)); }
 .ultimo { display: flex; align-items: center; gap: 10px; margin-top: 12px; color: var(--suave); font-size: 15px; }
 .ultimo span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ultimo button { flex: none; min-height: 44px; padding: 0 6px; border: 0; background: none; color: var(--t-coral); font-size: 15px; font-weight: 600; }
@@ -379,3 +411,7 @@ input::-webkit-date-and-time-value { min-height: 1.4em; margin: 0; text-align: l
 button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 .botoes button:has(+ .perigo) { flex: 0 1 auto; padding: 0 clamp(10px, 5.6vw - 8px, 22px); }
 .botoes .perigo { white-space: nowrap; }
+/* Ao descer a página, o menu esconde-se mas a contagem fica à vista. */
+.com-contagem.sem-menu #barra { transform: translateY(72px); visibility: visible; }
+.com-contagem #barra > :not(#contagem) { transition: opacity .2s, visibility .32s; }
+.com-contagem.sem-menu #barra > :not(#contagem) { opacity: 0; visibility: hidden; }

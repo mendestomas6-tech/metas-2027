@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const L = Logica;
-  const { el, icone, aneis, corDaMeta, simboloDaMeta } = Elementos;
+  const { el, svg, icone, aneis, corDaMeta, simboloDaMeta } = Elementos;
   const $ = (id) => document.getElementById(id);
 
   let dados = null;
@@ -11,7 +11,7 @@
   let dataVista = null;    // null = o período actual
   let feitasAbertas = false;
   let listaAberta = false;
-  let metaDoTempo = null;
+  let metaDoTempo = null, minutosDoTempo = 30;
   let mesVisto = null;     // "AAAA-MM"; null = o mês actual
   let mesPorGuardar = null, relogioMes = null;
   const listasCompletas = new Set();
@@ -35,6 +35,7 @@
       await trabalho();
       dados = await BD.lerTudo();
       desenhar();
+      acompanharContagem();
       if (mensagem) avisar(mensagem);
       return true;
     } catch (e) {
@@ -64,7 +65,8 @@
     clearTimeout(aFechar);
     j.classList.remove("a-fechar");
     porGravar = false;
-    j.replaceChildren(...conteudo);
+    j.replaceChildren(...conteudo.filter(Boolean));
+    mostrador = null;
     if (!j.open) { $("aviso").classList.remove("visivel"); j.showModal(); }
     // O cursor começa no título, para nenhum botão abrir com o anel azul à volta.
     const titulo = $("janela-titulo");
@@ -76,6 +78,8 @@
     const j = $("janela");
     clearTimeout(aFechar);
     const fim = () => { j.classList.remove("a-fechar"); if (j.open) j.close(); };
+    // Mostra o menu, para se ver a cápsula com o tempo que falta.
+    if (mostrador) { mostrador = null; document.body.classList.remove("sem-menu"); acompanharContagem(); }
     if (poucoMovimento.matches) return fim();
     j.classList.add("a-fechar");
     aFechar = setTimeout(fim, 230);
@@ -965,7 +969,7 @@
       return { d, m: t.lista.filter((x) => x.data === d).reduce((s, x) => s + x.minutos, 0) };
     });
     const maximo = Math.max(60, ...dias.map((x) => x.m));
-    return bloco("w-tempo", { onclick: abrirTempo, "aria-label": `Tempo desta semana: ${L.formatarMinutos(t.total)}. Registar tempo` },
+    return bloco("w-tempo", { onclick: abrirTempo, "aria-label": `Tempo desta semana: ${L.formatarMinutos(t.total)}. Começar a contar` },
       el("div", { classe: "w-topo" }, el("i", { classe: "simbolo" }, icone("relogio")), el("i", { classe: "mais-pequeno" }, icone("mais"))),
       el("strong", { classe: "grande" }, L.formatarMinutos(t.total)),
       el("div", { classe: "colunas" }, dias.map(({ d, m }, n) => {
@@ -984,8 +988,12 @@
     }));
   }
 
-  // Folha que sobe de baixo: escolher a meta e tocar no tempo.
+  // Tira dos nomes o que está entre parênteses.
+  const nomeCurto = (meta) => meta.nome.replace(/\s*\(.+\)$/, "");
+
+  // Folha que sobe de baixo: escolher a meta, escolher o tempo e começar.
   function abrirTempo() {
+    if (dados.contagem) { abrirContagem(); return; }
     const h = diaActivo();
     const t = L.tempoDaSemana(dados.tempos, h);
     const plano = L.minutosPlaneados(dados.horasPlaneadas, h);
@@ -993,9 +1001,9 @@
     if (!metas.length) return;
     if (!metas.some((m) => m.id === metaDoTempo)) metaDoTempo = (metas.find((m) => plano[m.id] > 0) || metas[0]).id;
     const ultimo = t.lista.slice().sort((a, b) => (a.registadoEm || 0) - (b.registadoEm || 0)).pop();
-    const registar = async (minutos) => {
+    const registar = async () => {
       fecharJanela();
-      await gravar(() => BD.guardar("tempos", { id: novoId(), metaId: metaDoTempo, data: h, minutos, registadoEm: Date.now() }), `+ ${L.formatarMinutos(minutos)}`);
+      await gravar(() => BD.guardar("tempos", { id: novoId(), metaId: metaDoTempo, data: h, minutos: minutosDoTempo, registadoEm: Date.now() }), `+ ${L.formatarMinutos(minutosDoTempo)}`);
     };
     const planeado = Object.values(plano).reduce((s, m) => s + m, 0);
     const escolhas = el("div", { classe: "escolher-meta", role: "group", "aria-label": "Meta" }, metas.map((m) => {
@@ -1012,20 +1020,178 @@
       (feito > 0 || plano[m.id] > 0) && el("b", {}, L.formatarMinutos(feito), plano[m.id] > 0 && el("small", {}, `de ${L.formatarMinutos(plano[m.id])}`)));
       return b;
     }));
-    const tempos = el("div", { classe: "tempos " + corDaMeta(metas.find((m) => m.id === metaDoTempo)) }, [15, 30, 60].map((m) =>
-      el("button", { type: "button", onclick: () => registar(m), "aria-label": `Registar ${m} minutos` }, el("strong", {}, "+" + m), el("small", {}, "min"))));
+    const jaFeito = el("button", { type: "button", classe: "ja-feito", onclick: registar });
+    const escolherTempo = (minutos) => {
+      minutosDoTempo = minutos;
+      for (const x of tempos.children) x.setAttribute("aria-pressed", String(x.value === String(minutos)));
+      jaFeito.textContent = `Já fiz ${L.formatarMinutos(minutos)}, só registar`;
+    };
+    const tempos = el("div", { classe: "tempos " + corDaMeta(metas.find((m) => m.id === metaDoTempo)), role: "group", "aria-label": "Quanto tempo" }, [15, 30, 60].map((m) =>
+      el("button", { type: "button", value: String(m), onclick: () => escolherTempo(m), "aria-label": `${m} minutos` }, el("strong", {}, String(m)), el("small", {}, "min"))));
+    escolherTempo(minutosDoTempo);
     abrirJanela(
       el("div", { classe: "folha-topo" }, el("div", {}, el("h2", { id: "janela-titulo" }, "Tempo"),
         el("p", { classe: "nota" }, `${L.formatarMinutos(t.total)}${planeado > 0 ? ` de ${L.formatarMinutos(planeado)}` : ""} esta semana`)),
         el("button", { type: "button", classe: "redondo cinza", "aria-label": "Fechar", onclick: fecharJanela }, icone("fechar"))),
       escolhas,
-      tempos,
-      ultimo && el("div", { classe: "ultimo" }, el("span", {}, `Último: ${L.formatarMinutos(ultimo.minutos)}, ${dados.metas.find((m) => m.id === ultimo.metaId).nome.replace(/\s*\(.+\)$/, "")}`),
+      el("div", { classe: "comecar" }, tempos, el("button", { type: "button", classe: "principal", onclick: () => comecarContagem(metaDoTempo, minutosDoTempo) }, icone("comecar"), "Começar")),
+      jaFeito,
+      ultimo && el("div", { classe: "ultimo" }, el("span", {}, `Último: ${L.formatarMinutos(ultimo.minutos)}, ${nomeCurto(dados.metas.find((m) => m.id === ultimo.metaId))}`),
         el("button", { type: "button", "aria-label": "Apagar o último registo", onclick: () => confirmar("Apagar o último registo?",
         `${L.formatarMinutos(ultimo.minutos)} em "${dados.metas.find((m) => m.id === ultimo.metaId).nome}".`, "Apagar",
         () => gravar(() => BD.apagar("tempos", ultimo.id), "Apagado")) }, "Apagar")));
   }
 
+  /* ---------- Contagem decrescente ---------- */
+
+  const metaDaContagem = () => dados.contagem && dados.metas.find((m) => m.id === dados.contagem.metaId);
+  let mostrador = null; // o que está aberto na janela: { arco, volta, numeros }
+  let relogioContagem = 0, aConcluir = false;
+
+  async function mudarContagem(contagem) {
+    try { await BD.guardarContagem(contagem); } catch { avisar("Não foi possível guardar. Tenta outra vez."); return false; }
+    dados.contagem = contagem;
+    return true;
+  }
+
+  async function comecarContagem(metaId, minutos) {
+    Som.preparar();
+    if (await mudarContagem({ id: novoId(), metaId, minutos, data: diaActivo(), fim: Date.now() + minutos * 60000, resta: null })) abrirContagem();
+  }
+
+  function abrirContagem() {
+    const c = dados.contagem, meta = metaDaContagem();
+    const raio = 112, volta = 2 * Math.PI * raio;
+    const circulo = (classe) => svg("circle", { cx: 120, cy: 120, r: raio, fill: "none", stroke: "var(--cor)", "stroke-width": 11, "stroke-linecap": "round", transform: "rotate(-90 120 120)", class: classe });
+    const arco = circulo("arco-contagem"), numeros = el("strong", {}), estado = el("small", {});
+    arco.style.strokeDasharray = volta;
+    const pausar = el("button", { type: "button", classe: "principal", onclick: async () => {
+      Som.preparar();
+      const a = dados.contagem, resta = a && L.restaDaContagem(a, Date.now());
+      if (!resta) return;
+      if (await mudarContagem(Object.assign({}, a, a.fim ? { fim: null, resta } : { fim: Date.now() + resta, resta: null }))) mostrarEstado();
+    } });
+    const mostrarEstado = () => {
+      const corre = !!dados.contagem.fim;
+      pausar.replaceChildren(icone(corre ? "pausa" : "comecar"), corre ? "Pausar" : "Continuar");
+      estado.textContent = corre ? `de ${L.formatarMinutos(c.minutos)}` : "Em pausa";
+      acompanharContagem();
+    };
+    abrirJanela(
+      el("div", { classe: "folha-topo" }, el("div", {}, el("h2", { id: "janela-titulo" }, nomeCurto(meta))),
+        el("button", { type: "button", classe: "redondo cinza", "aria-label": "Fechar. A contagem continua", onclick: fecharJanela }, icone("fechar"))),
+      el("div", { classe: "contagem " + corDaMeta(meta) },
+        svg("svg", { viewBox: "0 0 240 240", "aria-hidden": "true" }, circulo("calha"), arco),
+        el("div", { role: "timer" }, icone(simboloDaMeta(meta)), numeros, estado)),
+      el("div", { classe: "botoes" }, el("button", { type: "button", onclick: terminarContagem }, "Terminar"), pausar),
+      el("p", { classe: "nota nota-contagem" }, "Se saíres da app, a contagem continua."));
+    mostrador = { arco, volta, numeros };
+    mostrarEstado();
+  }
+
+  // Terminar antes do fim regista os minutos completos já feitos.
+  async function terminarContagem() {
+    const c = dados.contagem;
+    if (!c || aConcluir) return;
+    const minutos = L.minutosContados(c, Date.now());
+    const tempo = minutos > 0 ? { id: c.id, metaId: c.metaId, data: c.data, minutos, registadoEm: Date.now() } : null;
+    aConcluir = true;
+    const ok = await gravar(() => BD.fecharContagem(tempo));
+    aConcluir = false;
+    if (!ok) return;
+    fecharJanela();
+    acompanharContagem();
+    if (tempo) avisar(`+ ${L.formatarMinutos(minutos)}`, ["Anular", () => gravar(() => BD.apagar("tempos", tempo.id), "Ficou como estava.")]);
+    else avisar("Menos de 1 minuto, não ficou registado.");
+  }
+
+  // Chegou ao fim: regista sozinho, mesmo que tenha acabado com a app fechada.
+  async function concluirContagem() {
+    const c = dados.contagem, meta = metaDaContagem(), aVista = !!mostrador && $("janela").open;
+    aConcluir = true;
+    const haPouco = Date.now() - c.fim < 3000;
+    const ok = await gravar(() => BD.fecharContagem({ id: c.id, metaId: c.metaId, data: c.data, minutos: c.minutos, registadoEm: c.fim }));
+    aConcluir = false;
+    if (!ok) { clearInterval(relogioContagem); relogioContagem = 0; return; } // tenta outra vez ao voltar à app
+    acompanharContagem();
+    if (haPouco) Som.tocar();
+    if (!aVista) { avisar(`${L.formatarMinutos(c.minutos)} em ${nomeCurto(meta)}`); return; }
+    abrirJanela(
+      el("div", { classe: "contagem feita " + corDaMeta(meta) }, el("i", {}, icone("certo"))),
+      el("h2", { id: "janela-titulo", classe: "ao-centro" }, `${L.formatarMinutos(c.minutos)} feitos`),
+      el("p", { classe: "nota ao-centro" }, `Já ficou registado em ${nomeCurto(meta)}.`),
+      el("div", { classe: "botoes" },
+        el("button", { type: "button", onclick: () => comecarContagem(c.metaId, c.minutos) }, "Outra vez"),
+        el("button", { type: "button", classe: "principal", onclick: fecharJanela }, "Fechar")));
+  }
+
+  // Actualiza os números e a cápsula por cima do menu. Os números saem sempre das horas guardadas.
+  function acompanharContagem() {
+    const c = dados && dados.contagem, meta = c && metaDaContagem(), capsula = $("contagem");
+    if (c && !meta) { dados.contagem = null; BD.fecharContagem(null).catch(() => {}); return acompanharContagem(); } // a meta foi apagada
+    capsula.hidden = !c;
+    document.body.classList.toggle("com-contagem", !!c);
+    if (!c) { clearInterval(relogioContagem); relogioContagem = 0; mostrador = null; ecraAceso(false); return; }
+    const resta = L.restaDaContagem(c, Date.now()), texto = L.relogioDaContagem(resta);
+    if (capsula.dataset.id !== c.id) {
+      capsula.dataset.id = c.id;
+      capsula.className = corDaMeta(meta);
+      capsula.replaceChildren(el("i", {}, icone(simboloDaMeta(meta))), el("span", {}, nomeCurto(meta)), el("b", {}));
+    }
+    capsula.lastElementChild.textContent = c.fim ? texto : `Em pausa ${texto}`;
+    if (mostrador) {
+      mostrador.numeros.textContent = texto;
+      mostrador.arco.style.strokeDashoffset = mostrador.volta * (1 - resta / (c.minutos * 60000));
+    }
+    ecraAceso(!!c.fim && !!mostrador);
+    if (!c.fim) { clearInterval(relogioContagem); relogioContagem = 0; return; }
+    if (!relogioContagem) relogioContagem = setInterval(acompanharContagem, 250);
+    if (resta === 0 && !aConcluir) concluirContagem();
+  }
+
+  // Com a contagem aberta, pede ao telefone para não bloquear o ecrã.
+  let trinco = null, querAceso = false;
+  async function ecraAceso(sim) {
+    querAceso = sim && !document.hidden;
+    if (!querAceso) { if (trinco) { trinco.release().catch(() => {}); trinco = null; } return; }
+    if (trinco || !navigator.wakeLock) return;
+    trinco = { release: async () => {} }; // evita pedir duas vezes
+    try {
+      const novo = await navigator.wakeLock.request("screen");
+      novo.addEventListener("release", () => { if (trinco === novo) trinco = null; });
+      if (querAceso) trinco = novo; else { trinco = null; novo.release(); }
+    } catch { /* sem bateria ou sem suporte: a contagem funciona na mesma */ }
+  }
+
+  // Toque suave no fim. O iPhone só deixa tocar som depois de um toque no ecrã.
+  const Som = (() => {
+    let audio = null;
+    return {
+      preparar() {
+        try {
+          if (navigator.audioSession) navigator.audioSession.type = "ambient"; // não interrompe a tua música
+          audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+          audio.resume();
+        } catch { audio = null; }
+      },
+      tocar() {
+        if (!audio || audio.state !== "running") return;
+        [[659, 0], [880, 0.22], [1319, 0.44]].forEach(([tom, atraso]) => {
+          const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + atraso;
+          o.frequency.value = tom;
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(0.22, t + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+          o.connect(g).connect(audio.destination);
+          o.start(t);
+          o.stop(t + 1.2);
+        });
+      },
+    };
+  })();
+
+  $("contagem").addEventListener("click", () => abrirContagem());
+  document.addEventListener("visibilitychange", () => { if (dados) acompanharContagem(); });
 
   function ecraMeta(id) {
     const m = dados.metas.find((x) => x.id === id);
@@ -1233,7 +1399,7 @@
         opcao("lixo", 8, "Apagar tudo", "Exporta primeiro", { classe: "perigosa", accao: () => confirmar("Apagar tudo?",
           `Metas, actividades, tempos, meses e perfil serão apagados deste aparelho. ${dados.ultimaCopia ? `A última cópia é de ${L.formatarData(dados.ultimaCopia)}.` : "Ainda não fizeste nenhuma cópia."} Não dá para desfazer.`,
           "Apagar tudo", () => gravar(BD.apagarTudo, "Tudo apagado.")) })),
-      el("p", { classe: "nota rodape" }, "Metas 2027, versão 7", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
+      el("p", { classe: "nota rodape" }, "Metas 2027, versão 8", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
     ];
   }
 
@@ -1339,6 +1505,7 @@
     if (d.definicoes && !d.ultimaCopia) { await BD.guardarCopia(hoje()); d.ultimaCopia = hoje(); }
     dados = d;
     desenhar();
+    acompanharContagem();
   }).catch((e) => {
     console.error(e);
     $("ecra").textContent = "Não foi possível abrir os dados guardados neste aparelho.";
