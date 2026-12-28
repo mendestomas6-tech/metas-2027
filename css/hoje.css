@@ -464,3 +464,4 @@ button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 .com-contagem.sem-menu #barra { transform: translateY(72px); visibility: visible; }
 .com-contagem #barra > :not(#contagem) { transition: opacity .2s, visibility .32s; }
 .com-contagem.sem-menu #barra > :not(#contagem) { opacity: 0; visibility: hidden; }
+.formatos { margin: 10px 0 4px; }

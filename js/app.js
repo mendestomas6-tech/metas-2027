@@ -1322,7 +1322,7 @@
       cabecalho("Gráficos", "graficos"),
       !(dados.definicoes && dados.metas.length)
         ? el("section", { classe: "vazio" }, el("p", {}, "Importa as tuas metas para veres os teus gráficos."))
-        : [cartaoBalanco(), cartaoClaude(), Graficos.painel(dados, diaActivo(), largura)],
+        : [cartaoBalanco(), cartaoClaude(), linhaExportar(), Graficos.painel(dados, diaActivo(), largura)],
     ].flat();
   }
 
@@ -1371,6 +1371,29 @@
           formulario("Pergunta ao Claude", texto, async () => { const p = textoLimpo(texto); if (!p) return false; perguntar(p.slice(0, 600)); return null; }, null, "Continuar");
         } }, icone("editar"), "Outra")),
       el("button", { type: "button", classe: "ligacao", onclick: () => colarResposta(null, true) }, icone("colar"), "Já tenho a resposta, colar"));
+  }
+
+  const linhaExportar = () => el("section", { classe: "widget opcoes" },
+    opcao("exportar", 1, "Exportar gráficos", "CSV, Excel ou PowerPoint", { accao: escolherFormato }));
+
+  function escolherFormato() {
+    const formato = (simbolo, cor, nome, nota, extensao) => opcao(simbolo, cor, nome, nota, { accao: () => exportarGraficos(extensao) });
+    abrirJanela(
+      el("h2", { id: "janela-titulo" }, "Exportar gráficos"),
+      el("div", { classe: "opcoes formatos" },
+        formato("graficos", 3, "Excel", "Gráficos e fórmulas que recalculam", "xlsx"),
+        formato("diapositivo", 2, "PowerPoint", "Um diapositivo por gráfico, editável", "pptx"),
+        formato("mes", 1, "CSV", "Só os números", "csv")),
+      el("p", { classe: "nota" }, "O ficheiro é criado neste aparelho, com os nomes das tuas metas."),
+      el("div", { classe: "botoes" }, el("button", { type: "button", onclick: fecharJanela }, "Cancelar")));
+  }
+
+  async function exportarGraficos(extensao) {
+    const { criar, tipo } = Exportar.FORMATOS[extensao];
+    let ficheiro;
+    try { ficheiro = new File([criar(dados, diaActivo())], `metas-2027-graficos-${hoje()}.${extensao}`, { type: tipo }); }
+    catch (e) { console.error(e); avisar("Não deu para criar o ficheiro."); return; }
+    if (await entregarFicheiro(ficheiro)) { fecharJanela(); avisar("Ficheiro criado."); }
   }
 
   // No iPhone abre o menu de partilha; no computador descarrega o ficheiro.
@@ -1455,7 +1478,7 @@
         opcao("lixo", 8, "Apagar tudo", "Exporta primeiro", { classe: "perigosa", accao: () => confirmar("Apagar tudo?",
           `Metas, actividades, tempos, meses e perfil serão apagados deste aparelho. ${dados.ultimaCopia ? `A última cópia é de ${L.formatarData(dados.ultimaCopia)}.` : "Ainda não fizeste nenhuma cópia."} Não dá para desfazer.`,
           "Apagar tudo", () => gravar(BD.apagarTudo, "Tudo apagado.")) })),
-      el("p", { classe: "nota rodape" }, "Metas 2027, versão 9", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
+      el("p", { classe: "nota rodape" }, "Metas 2027, versão 10", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
     ];
   }
 
