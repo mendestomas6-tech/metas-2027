@@ -7,7 +7,15 @@
   <title>Metas 2027</title>
   <script>
     // Claro por defeito. O escuro só entra se for escolhido nas Definições.
-    try { if (localStorage.getItem("metas-tema") === "escuro") { document.documentElement.dataset.tema = "escuro"; document.querySelector("meta[name=theme-color]").content = "#101c31"; } } catch {}
+    try { if (localStorage.getItem("metas-tema") === "escuro") document.documentElement.dataset.tema = "escuro"; } catch {}
+    // O iPhone só lê a cor da faixa das horas ao abrir a app. O cabeçalho parte dessa cor, para não se ver a linha entre os dois.
+    function corDaBarraDeEstado() {
+      const raiz = document.documentElement, agora = new Date(), h = agora.getHours() + agora.getMinutes() / 60;
+      const cor = raiz.dataset.tema === "escuro" || h < 5.2 || h >= 19.3 ? "#0b1733" : h < 6.5 ? "#6f97d2" : h >= 18.2 ? "#4a6cab" : "#dce9fa";
+      document.querySelector("meta[name=theme-color]").content = cor;
+      raiz.style.setProperty("--barra-de-estado", cor);
+    }
+    corDaBarraDeEstado();
   </script>
   <meta name="description" content="Acompanha as tuas metas do ano.">
   <meta name="apple-mobile-web-app-capable" content="yes">

@@ -148,7 +148,7 @@ void main() {
     const u = {};
     let pronto = false, pedido = 0, ultimo = 0, antes = 0, tempo = 0;
     let vista = VISTAS.hoje, vistaAlvo = vista, desvio = 0, desvioAlvo = 0;
-    let hora = 5.2, alvo = null, regresso = 0, mostrada = null;
+    let hora = 5.2, alvo = null, regresso = 0, mostrado = null;
     const ondas = new Float32Array(20);
     let proxima = 0;
 
@@ -238,8 +238,8 @@ void main() {
       gl.uniform4fv(u.ondas, ondas);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-      const cor = "#" + cimo.map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
-      if (cor !== mostrada) { mostrada = cor; aoMudarDeLuz(cor, cimo[0] * 0.3 + cimo[1] * 0.59 + cimo[2] * 0.11 < 0.5); }
+      const escuro = cimo[0] * 0.3 + cimo[1] * 0.59 + cimo[2] * 0.11 < 0.5;
+      if (escuro !== mostrado) { mostrado = escuro; aoMudarDeLuz(escuro); }
     }
 
     if (!preparar()) return null;

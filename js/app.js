@@ -65,15 +65,16 @@
     j.classList.remove("a-fechar");
     porGravar = false;
     j.replaceChildren(...conteudo);
-    if (!j.open) j.showModal();
-    corDaBarraDeEstado(true);
+    if (!j.open) { $("aviso").classList.remove("visivel"); j.showModal(); }
+    // O cursor começa no título, para nenhum botão abrir com o anel azul à volta.
+    const titulo = $("janela-titulo");
+    if (titulo && !j.querySelector("[autofocus]")) { titulo.tabIndex = -1; titulo.focus({ preventScroll: true }); }
   }
 
   // Desce a janela e só depois a fecha.
   function fecharJanela() {
     const j = $("janela");
     clearTimeout(aFechar);
-    corDaBarraDeEstado(false);
     const fim = () => { j.classList.remove("a-fechar"); if (j.open) j.close(); };
     if (poucoMovimento.matches) return fim();
     j.classList.add("a-fechar");
@@ -86,16 +87,6 @@
     if (j.classList.contains("a-fechar")) return;
     fecharJanela();
     if (havia) avisar("Não guardado", ["Retomar", () => { abrirJanela(...conteudo); porGravar = true; }]);
-  }
-
-  // No iPhone, a faixa das horas usa esta cor. Escurece com o resto quando há uma janela aberta.
-  let corDoCeu = null; // muda com a hora, na paisagem do cabeçalho
-  function corDaBarraDeEstado(comJanela) {
-    const escuro = document.documentElement.dataset.tema === "escuro";
-    const ceu = corDoCeu || (escuro ? "#101c31" : "#dce9fa");
-    // Com uma janela aberta, o fundo escurece 30 %.
-    document.querySelector("meta[name=theme-color]").content = !comJanela ? ceu
-      : "#" + [1, 3, 5].map((i) => Math.round(parseInt(ceu.slice(i, i + 2), 16) * 0.7).toString(16).padStart(2, "0")).join("");
   }
 
   {
@@ -678,11 +669,7 @@
   mostrarVersiculo("");
   contarVersiculo();
 
-  const paisagem = Paisagem.criar((cor, escuro) => {
-    corDoCeu = cor;
-    $("topo").classList.toggle("ceu-escuro", escuro);
-    if (!$("janela").open) corDaBarraDeEstado(false);
-  });
+  const paisagem = Paisagem.criar((escuro) => $("topo").classList.toggle("ceu-escuro", escuro));
   if (paisagem) {
     // Arrastar o cabeçalho para os lados muda a hora do dia; ao largar, volta à hora certa.
     const topo = $("topo");
@@ -1010,22 +997,33 @@
       fecharJanela();
       await gravar(() => BD.guardar("tempos", { id: novoId(), metaId: metaDoTempo, data: h, minutos, registadoEm: Date.now() }), `+ ${L.formatarMinutos(minutos)}`);
     };
+    const planeado = Object.values(plano).reduce((s, m) => s + m, 0);
     const escolhas = el("div", { classe: "escolher-meta", role: "group", "aria-label": "Meta" }, metas.map((m) => {
+      const feito = t.porMeta[m.id] || 0;
+      const [, nome, detalhe] = m.nome.match(/^(.+?)\s*\((.+)\)$/) || [null, m.nome]; // o que está entre parênteses vai para a segunda linha
       const b = el("button", { type: "button", classe: corDaMeta(m), "aria-pressed": String(m.id === metaDoTempo), onclick: () => {
         metaDoTempo = m.id;
         for (const x of escolhas.children) x.setAttribute("aria-pressed", String(x === b));
-      } }, el("i", { classe: "simbolo" }, icone(simboloDaMeta(m))), el("span", {}, m.nome),
-      el("small", {}, L.formatarMinutos(t.porMeta[m.id] || 0) + (plano[m.id] > 0 ? ` / ${L.formatarMinutos(plano[m.id])}` : "")));
+        tempos.className = "tempos " + corDaMeta(m);
+      } },
+      // O anel enche com o tempo desta semana face ao planeado.
+      el("i", { classe: "anel" }, aneis([{ chave: "tempo" + m.id, fraccao: plano[m.id] > 0 ? feito / plano[m.id] : 0, cor: "var(--cor)" }], { tamanho: 44, grossura: 3.5, nome: "" }), icone(simboloDaMeta(m))),
+      el("span", {}, nome, detalhe && el("small", {}, detalhe)),
+      (feito > 0 || plano[m.id] > 0) && el("b", {}, L.formatarMinutos(feito), plano[m.id] > 0 && el("small", {}, `de ${L.formatarMinutos(plano[m.id])}`)));
       return b;
     }));
+    const tempos = el("div", { classe: "tempos " + corDaMeta(metas.find((m) => m.id === metaDoTempo)) }, [15, 30, 60].map((m) =>
+      el("button", { type: "button", onclick: () => registar(m), "aria-label": `Registar ${m} minutos` }, el("strong", {}, "+" + m), el("small", {}, "min"))));
     abrirJanela(
-      el("div", { classe: "folha-topo" }, el("h2", { id: "janela-titulo" }, "Tempo"),
+      el("div", { classe: "folha-topo" }, el("div", {}, el("h2", { id: "janela-titulo" }, "Tempo"),
+        el("p", { classe: "nota" }, `${L.formatarMinutos(t.total)}${planeado > 0 ? ` de ${L.formatarMinutos(planeado)}` : ""} esta semana`)),
         el("button", { type: "button", classe: "redondo cinza", "aria-label": "Fechar", onclick: fecharJanela }, icone("fechar"))),
       escolhas,
-      el("div", { classe: "tempos" }, [15, 30, 60].map((m) => el("button", { type: "button", onclick: () => registar(m) }, el("strong", {}, String(m)), el("small", {}, "min")))),
-      ultimo && el("button", { type: "button", classe: "apagar", onclick: () => confirmar("Apagar o último registo?",
+      tempos,
+      ultimo && el("div", { classe: "ultimo" }, el("span", {}, `Último: ${L.formatarMinutos(ultimo.minutos)}, ${dados.metas.find((m) => m.id === ultimo.metaId).nome.replace(/\s*\(.+\)$/, "")}`),
+        el("button", { type: "button", "aria-label": "Apagar o último registo", onclick: () => confirmar("Apagar o último registo?",
         `${L.formatarMinutos(ultimo.minutos)} em "${dados.metas.find((m) => m.id === ultimo.metaId).nome}".`, "Apagar",
-        () => gravar(() => BD.apagar("tempos", ultimo.id), "Apagado")) }, "Apagar o último registo"));
+        () => gravar(() => BD.apagar("tempos", ultimo.id), "Apagado")) }, "Apagar")));
   }
 
 
@@ -1180,7 +1178,7 @@
 
   function mudarTema(tema) {
     document.documentElement.dataset.tema = tema;
-    corDaBarraDeEstado(false);
+    corDaBarraDeEstado();
     try { localStorage.setItem("metas-tema", tema); } catch { /* fica só até fechar */ }
     desenhar();
   }
@@ -1235,7 +1233,7 @@
         opcao("lixo", 8, "Apagar tudo", "Exporta primeiro", { classe: "perigosa", accao: () => confirmar("Apagar tudo?",
           `Metas, actividades, tempos, meses e perfil serão apagados deste aparelho. ${dados.ultimaCopia ? `A última cópia é de ${L.formatarData(dados.ultimaCopia)}.` : "Ainda não fizeste nenhuma cópia."} Não dá para desfazer.`,
           "Apagar tudo", () => gravar(BD.apagarTudo, "Tudo apagado.")) })),
-      el("p", { classe: "nota rodape" }, "Metas 2027, versão 6", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
+      el("p", { classe: "nota rodape" }, "Metas 2027, versão 7", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
     ];
   }
 
