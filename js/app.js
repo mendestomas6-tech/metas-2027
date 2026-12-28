@@ -89,10 +89,13 @@
   }
 
   // No iPhone, a faixa das horas usa esta cor. Escurece com o resto quando há uma janela aberta.
+  let corDoCeu = null; // muda com a hora, na paisagem do cabeçalho
   function corDaBarraDeEstado(comJanela) {
     const escuro = document.documentElement.dataset.tema === "escuro";
-    document.querySelector("meta[name=theme-color]").content =
-      comJanela ? (escuro ? "#0b1422" : "#9aa3af") : (escuro ? "#101c31" : "#dce9fa");
+    const ceu = corDoCeu || (escuro ? "#101c31" : "#dce9fa");
+    // Com uma janela aberta, o fundo escurece 30 %.
+    document.querySelector("meta[name=theme-color]").content = !comJanela ? ceu
+      : "#" + [1, 3, 5].map((i) => Math.round(parseInt(ceu.slice(i, i + 2), 16) * 0.7).toString(16).padStart(2, "0")).join("");
   }
 
   {
@@ -675,12 +678,47 @@
   mostrarVersiculo("");
   contarVersiculo();
 
+  const paisagem = Paisagem.criar((cor, escuro) => {
+    corDoCeu = cor;
+    $("topo").classList.toggle("ceu-escuro", escuro);
+    if (!$("janela").open) corDaBarraDeEstado(false);
+  });
+  if (paisagem) {
+    // Arrastar o cabeçalho para os lados muda a hora do dia; ao largar, volta à hora certa.
+    const topo = $("topo");
+    let dedo = null, arrastou = false;
+    topo.classList.add("viva");
+    topo.addEventListener("pointerdown", (e) => {
+      if (!e.isPrimary || e.target.closest(".topo :is(a, button)")) return;
+      dedo = { id: e.pointerId, x: e.clientX, hora: paisagem.hora() };
+      arrastou = false;
+    });
+    topo.addEventListener("pointermove", (e) => {
+      if (!dedo || e.pointerId !== dedo.id) return;
+      const dx = e.clientX - dedo.x;
+      if (!arrastou && Math.abs(dx) < 8) return;
+      if (!arrastou) { arrastou = true; topo.setPointerCapture(e.pointerId); }
+      paisagem.arrastar(dx, dedo.hora);
+    });
+    for (const tipo of ["pointerup", "pointercancel"]) topo.addEventListener(tipo, () => { if (dedo && arrastou) paisagem.largar(); dedo = null; });
+    topo.addEventListener("click", (e) => {
+      if (arrastou) { arrastou = false; e.stopPropagation(); e.preventDefault(); return; } // foi um arrasto, não um toque
+      if (!e.target.closest(".versiculo") || !e.detail) return;
+      const c = paisagem.tela.getBoundingClientRect();
+      paisagem.onda(e.clientX - c.left, e.clientY - c.top);
+    }, true);
+  }
+
   // Preenche o cabeçalho fixo, que fica fora do ecrã que desliza.
   function cabecalho(titulo, cena, { voltar, porCima } = {}) {
     const topo = $("topo");
     if (topo.dataset.cena !== cena) {
       topo.dataset.cena = cena;
-      topo.replaceChildren(el("div", { classe: "nuvens" }), Cenas.cena(cena), versiculo, el("div", { classe: "topo" }));
+      if (!paisagem) topo.replaceChildren(el("div", { classe: "nuvens" }), Cenas.cena(cena), versiculo, el("div", { classe: "topo" }));
+      else {
+        if (!paisagem.tela.isConnected) topo.replaceChildren(paisagem.tela, versiculo, el("div", { classe: "topo" }));
+        paisagem.mostrar(cena);
+      }
     }
     const nome = dados.perfil && dados.perfil.nome;
     const copia = dados.definicoes && L.precisaDeCopia(dados.ultimaCopia, hoje());
@@ -1197,7 +1235,7 @@
         opcao("lixo", 8, "Apagar tudo", "Exporta primeiro", { classe: "perigosa", accao: () => confirmar("Apagar tudo?",
           `Metas, actividades, tempos, meses e perfil serão apagados deste aparelho. ${dados.ultimaCopia ? `A última cópia é de ${L.formatarData(dados.ultimaCopia)}.` : "Ainda não fizeste nenhuma cópia."} Não dá para desfazer.`,
           "Apagar tudo", () => gravar(BD.apagarTudo, "Tudo apagado.")) })),
-      el("p", { classe: "nota rodape" }, "Metas 2027, versão 5", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
+      el("p", { classe: "nota rodape" }, "Metas 2027, versão 6", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
     ];
   }
 
