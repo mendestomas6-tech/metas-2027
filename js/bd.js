@@ -3,8 +3,8 @@ const BD = (function () {
   "use strict";
 
   const NOME = "metas-2027";
-  const VERSAO = 2;
-  const LISTAS = ["metas", "itens", "emEspera", "tempos", "meses"];
+  const VERSAO = 3;
+  const LISTAS = ["metas", "itens", "emEspera", "tempos", "meses", "rotinas", "registosRotina"];
   let ligacao = null;
 
   function abrir() {
@@ -18,6 +18,7 @@ const BD = (function () {
           pedido.result.createObjectStore("geral");
         }
         if (ev.oldVersion < 2) pedido.result.createObjectStore("meses", { keyPath: "id" });
+        if (ev.oldVersion < 3) for (const nome of ["rotinas", "registosRotina"]) pedido.result.createObjectStore(nome, { keyPath: "id" });
       };
       pedido.onsuccess = () => {
         ligacao = pedido.result;
@@ -49,7 +50,7 @@ const BD = (function () {
       pedido.onsuccess = () => resolver(pedido.result);
       pedido.onerror = () => falhar(pedido.error);
     });
-    const [metas, itens, emEspera, tempos, meses, definicoes, horasPlaneadas, ultimaCopia, perfil, contagem, conselho] = await Promise.all([
+    const [metas, itens, emEspera, tempos, meses, rotinas, registosRotina, definicoes, horasPlaneadas, ultimaCopia, perfil, contagem, conselho, plano] = await Promise.all([
       ...LISTAS.map((nome) => ler(t.objectStore(nome).getAll())),
       ler(t.objectStore("geral").get("definicoes")),
       ler(t.objectStore("geral").get("horasPlaneadas")),
@@ -57,8 +58,9 @@ const BD = (function () {
       ler(t.objectStore("geral").get("perfil")),
       ler(t.objectStore("geral").get("contagem")),
       ler(t.objectStore("geral").get("conselho")),
+      ler(t.objectStore("geral").get("plano")),
     ]);
-    return { metas, itens, emEspera, tempos, meses, definicoes, horasPlaneadas: horasPlaneadas || [], ultimaCopia: ultimaCopia || null, perfil: perfil || null, contagem: contagem || null, conselho: conselho || null };
+    return { metas, itens, emEspera, tempos, meses, rotinas, registosRotina, plano: plano || null, definicoes, horasPlaneadas: horasPlaneadas || [], ultimaCopia: ultimaCopia || null, perfil: perfil || null, contagem: contagem || null, conselho: conselho || null };
   }
 
   function substituirTudo(dados) {
@@ -69,6 +71,7 @@ const BD = (function () {
       }
       lista("geral").put(dados.definicoes, "definicoes");
       lista("geral").put(dados.horasPlaneadas || [], "horasPlaneadas");
+      lista("geral").put(dados.plano || null, "plano");
       // Um ficheiro sem perfil não apaga o que já está no aparelho.
       if (dados.perfil) lista("geral").put(dados.perfil, "perfil");
     });
@@ -80,9 +83,11 @@ const BD = (function () {
   const guardarConselho = (conselho) => alterar(["geral"], (lista) => lista("geral").put(conselho, "conselho"));
   const guardarContagem = (contagem) => alterar(["geral"], (lista) => lista("geral").put(contagem, "contagem"));
   // Fecha a contagem e regista o tempo na mesma operação, para nunca ficar registado duas vezes.
-  const fecharContagem = (tempo) => alterar(["geral", "tempos"], (lista) => {
+  // Se era um bloco do plano e ficou completo, marca também a rotina.
+  const fecharContagem = (tempo, registo) => alterar(["geral", "tempos", "registosRotina"], (lista) => {
     lista("geral").delete("contagem");
     if (tempo) lista("tempos").put(tempo);
+    if (registo) lista("registosRotina").put(registo);
   });
   const apagarTudo = () => alterar([...LISTAS, "geral"], (lista) => {
     for (const nome of [...LISTAS, "geral"]) lista(nome).clear();
@@ -97,14 +102,31 @@ const BD = (function () {
     alterar([nome], (lista) => { for (const id of ids) lista(nome).delete(id); });
   const apagar = (nome, id) => alterar([nome], (lista) => lista(nome).delete(id));
 
-  // Apagar uma meta apaga também os seus marcos, actividades e tempos.
-  function apagarMeta(id, idsItens, idsTempos) {
-    return alterar(["metas", "itens", "tempos"], (lista) => {
+  // Marca ou desmarca uma rotina e, nos blocos, o tempo que lhe corresponde.
+  const marcarRotina = (registo, tempo, idTempoApagar) => alterar(["registosRotina", "tempos"], (lista) => {
+    lista("registosRotina").put(registo);
+    if (tempo) lista("tempos").put(tempo);
+    if (idTempoApagar) lista("tempos").delete(idTempoApagar);
+  });
+  // Registos que a app cria sozinha: nunca substituem o que já lá está.
+  const guardarAutomaticos = (nome, registos) => alterar([nome], (lista) => {
+    for (const r of registos) { const p = lista(nome).getKey(r.id); p.onsuccess = () => { if (p.result === undefined) lista(nome).put(r); }; }
+  });
+  const apagarRotina = (id, idsRegistos) => alterar(["rotinas", "registosRotina"], (lista) => {
+    lista("rotinas").delete(id);
+    for (const r of idsRegistos) lista("registosRotina").delete(r);
+  });
+
+  // Apagar uma meta apaga também os seus marcos, actividades, tempos e rotinas.
+  function apagarMeta(id, idsItens, idsTempos, idsRotinas = [], idsRegistos = []) {
+    return alterar(["metas", "itens", "tempos", "rotinas", "registosRotina"], (lista) => {
       lista("metas").delete(id);
       for (const i of idsItens) lista("itens").delete(i);
       for (const t of idsTempos) lista("tempos").delete(t);
+      for (const r of idsRotinas) lista("rotinas").delete(r);
+      for (const r of idsRegistos) lista("registosRotina").delete(r);
     });
   }
 
-  return { lerTudo, substituirTudo, guardarCopia, guardarPerfil, guardarConselho, guardarContagem, fecharContagem, apagarTudo, guardar, guardarVarios, mudarItens, apagar, apagarVarios, apagarMeta };
+  return { lerTudo, substituirTudo, guardarCopia, guardarPerfil, guardarConselho, guardarContagem, fecharContagem, apagarTudo, guardar, guardarVarios, mudarItens, apagar, apagarVarios, apagarMeta, marcarRotina, guardarAutomaticos, apagarRotina };
 })();

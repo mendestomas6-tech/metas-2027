@@ -228,7 +228,7 @@
   // O que está por fazer. Uma série conta como uma só linha, menos o que já passou do dia.
   function porFazer(itens, hoje) {
     const series = new Map(), linhas = [];
-    for (const i of L.ordenarItens(itens.filter((x) => !x.feito))) {
+    for (const i of L.ordenarItens(itens.filter((x) => !x.feito && !L.falhou(x, hoje)))) {
       if (!i.serieId || i.prazo < hoje) { linhas.push({ id: i.id, itens: [i] }); continue; }
       if (series.has(i.serieId)) { series.get(i.serieId).itens.push(i); continue; }
       const linha = { id: i.serieId, itens: [i], serie: true };
@@ -264,8 +264,8 @@
     const codigosMetas = darCodigos(d.metas.map((m) => m.id));
     const linhas = porFazer(d.itens, hoje), codigos = darCodigos(linhas.map((l) => l.id));
     const semana = L.tempoDaSemana(d.tempos, hoje);
-    const metas = L.ordenarMetas(d.metas, d.itens).map((m) => {
-      const itens = d.itens.filter((i) => i.metaId === m.id);
+    const metas = L.ordenarMetas(d.metas, d.itens, hoje).map((m) => {
+      const itens = L.contas(d).filter((i) => i.metaId === m.id);
       return `${codigosMetas.get(m.id)} ${nomeCurto(m.nome)}: ${L.percentagem(L.progressoMeta(itens))}% de ${L.percentagem(L.progressoPrevisto(itens, hoje))}% previstos, ${L.formatarMinutos(semana.porMeta[m.id] || 0)} esta semana`;
     });
     // De cada meta, só o que está atrasado e o que vem a seguir.
@@ -396,7 +396,7 @@
 
     for (const m of d.metas) {
       const itens = d.itens.filter((i) => i.metaId === m.id);
-      const porFazer = itens.filter((i) => !i.feito);
+      const porFazer = itens.filter((i) => !i.feito && !L.falhou(i, hoje));
       if (!porFazer.length) continue;
       const atrasados = porFazer.filter((i) => L.estaAtrasado(i, hoje)).sort((a, b) => (a.prazo < b.prazo ? -1 : 1));
       if (atrasados.length) {
@@ -410,16 +410,16 @@
         const feito = tempo.porMeta[m.id] || 0;
         if (feito < plano[m.id] / 2) junta(500 + plano[m.id] - feito, "aviso", m, `${m.nome}: ${L.formatarMinutos(feito)} esta semana, para um plano de ${L.formatarMinutos(plano[m.id])}.`);
       }
-      const datas = [...itens.filter((i) => i.feitoEm).map((i) => i.feitoEm), ...d.tempos.filter((t) => t.metaId === m.id).map((t) => t.data), inicio].filter((x) => x <= hoje).sort();
+      const datas = [...L.movimento(d).filter((i) => i.metaId === m.id && i.feitoEm).map((i) => i.feitoEm), ...d.tempos.filter((t) => t.metaId === m.id).map((t) => t.data), inicio].filter((x) => x <= hoje).sort();
       const parada = datas.length ? L.diasEntre(datas[datas.length - 1], hoje) : 0;
       if (parada >= 14 && !atrasados.length) junta(400 + parada, "aviso", m, `${m.nome}: sem movimento há ${duracao(parada)}.`);
     }
     if (tempo.total > limiteSemanal) junta(900, "mau", null, `Passaste o limite da semana em ${L.formatarMinutos(tempo.total - limiteSemanal)}.`);
 
-    const feitas = (de, ate) => d.itens.filter((i) => i.feito && i.feitoEm >= de && i.feitoEm <= ate).length;
+    const feitas = (de, ate) => L.movimento(d).filter((i) => i.feito && i.feitoEm >= de && i.feitoEm <= ate).length;
     const agora = feitas(semana.de, hoje), antes = feitas(L.somarDias(semana.de, -7), L.somarDias(hoje, -7));
     if (agora > 0) junta(300, "bom", null, `${vezes(agora, "coisa feita", "coisas feitas")} esta semana` + (agora > antes && antes > 0 ? `, mais ${agora - antes} do que na anterior pela mesma altura.` : "."));
-    const real = L.percentagem(L.progressoGlobal(d.metas, d.itens)), previsto = L.percentagem(L.previstoGlobal(d.metas, d.itens, hoje));
+    const real = L.percentagem(L.progressoGlobal(d.metas, L.contas(d))), previsto = L.percentagem(L.previstoGlobal(d.metas, L.contas(d), hoje));
     if (real > previsto) junta(310, "bom", null, `Vais ${vezes(real - previsto, "ponto", "pontos")} à frente do previsto.`);
     if (!frases.some((f) => f.tom !== "bom")) junta(200, "bom", null, "Nada em atraso.");
     const doPlano = Object.values(plano).reduce((s, m) => s + m, 0);
@@ -433,20 +433,20 @@
   function objectivoDoMes(d, hoje) {
     const fim = L.fimDoMes(hoje);
     return { nome: L.MESES_COMPLETOS[Number(hoje.slice(5, 7)) - 1], quantos: d.itens.filter((i) => i.tipo === "marco" && !i.feito && i.prazo <= fim).length,
-      alvo: L.percentagem(L.progressoGlobal(d.metas, d.itens.map((i) => Object.assign({}, i, { feito: i.feito || i.prazo <= fim })))) };
+      alvo: L.percentagem(L.progressoGlobal(d.metas, L.contas(d).map((i) => Object.assign({}, i, i.rotina ? { feito: i.prazo <= fim, valor: undefined } : { feito: i.feito || i.prazo <= fim })))) };
   }
 
   // A resposta curta a "como estou?" e a próxima coisa a fazer.
   function balanco(d, hoje) {
-    const porFazerJa = L.ordenarItens(d.itens.filter((i) => !i.feito)), atrasados = porFazerJa.filter((i) => L.estaAtrasado(i, hoje));
-    const real = L.percentagem(L.progressoGlobal(d.metas, d.itens)), previsto = L.percentagem(L.previstoGlobal(d.metas, d.itens, hoje));
+    const porFazerJa = L.ordenarItens(d.itens.filter((i) => !i.feito && !L.falhou(i, hoje))), atrasados = porFazerJa.filter((i) => L.estaAtrasado(i, hoje));
+    const real = L.percentagem(L.progressoGlobal(d.metas, L.contas(d))), previsto = L.percentagem(L.previstoGlobal(d.metas, L.contas(d), hoje));
     const seguinte = porFazerJa[0] || null;
     const base = { real, previsto, seguinte, dias: seguinte ? L.diasEntre(hoje, seguinte.prazo) : null };
     const diz = (tom, titulo, texto) => Object.assign(base, { tom, titulo, texto });
     if (!d.itens.length) return diz("inicio", "Sem tarefas", "Junta a primeira no botão +.");
     if (!seguinte) return diz("bom", "Tudo feito", "Cumpriste todas as metas do ano.");
     if (atrasados.length) return diz("mau", vezes(atrasados.length, "coisa em atraso", "coisas em atraso"), atrasados.length === 1 ? "Resolve-a e voltas a estar em dia." : "Começa pela mais antiga.");
-    if (!d.tempos.length && !d.itens.some((i) => i.feito)) {
+    if (!d.tempos.length && !L.movimento(d).some((i) => i.feito)) {
       const marcos = d.itens.filter((i) => i.tipo === "marco").length;
       return diz("inicio", "Pronto para começar", `${vezes(marcos, "marco", "marcos")} em ${vezes(d.metas.length, "meta", "metas")}, até Dezembro.`);
     }

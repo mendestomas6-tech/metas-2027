@@ -91,11 +91,11 @@ const Graficos = (function () {
   /* ---------- Os gráficos ---------- */
 
   function progressoPorMeta(d, hoje) {
-    const linhas = L.ordenarMetas(d.metas, d.itens).map((m) => {
-      const itens = d.itens.filter((i) => i.metaId === m.id);
-      return { m, p: L.percentagem(L.progressoMeta(itens)), previsto: L.percentagem(L.progressoPrevisto(itens, hoje)), feitos: itens.filter((i) => i.feito).length, total: itens.length, proximo: L.proximaAccao(itens) };
+    const linhas = L.ordenarMetas(d.metas, d.itens, hoje).map((m) => {
+      const itens = d.itens.filter((i) => i.metaId === m.id), contas = L.contas(d).filter((i) => i.metaId === m.id);
+      return { m, p: L.percentagem(L.progressoMeta(contas)), previsto: L.percentagem(L.progressoPrevisto(contas, hoje)), feitos: itens.filter((i) => i.feito).length, total: itens.length, proximo: L.proximaAccao(itens, hoje) };
     });
-    const emDia = linhas.filter(({ m }) => !d.itens.some((i) => i.metaId === m.id && !i.feito && i.prazo < hoje)).length;
+    const emDia = linhas.filter(({ m }) => !d.itens.some((i) => i.metaId === m.id && L.estaAtrasado(i, hoje))).length;
     return cartao({ titulo: "Metas em dia", valor: emDia, unidade: ` de ${linhas.length}`, nota: linhas.some((l) => l.previsto > 0) ? "O traço marca onde devias estar hoje." : null },
       el("div", {}, linhas.map(({ m, p, previsto, feitos, total, proximo }) => {
         const cheio = el("span"), marca = el("i");
@@ -110,7 +110,7 @@ const Graficos = (function () {
 
   function evolucaoDoAno(d, hoje, largura) {
     const { inicio, fim } = d.definicoes;
-    const pontos = L.evolucao(d.metas, d.itens, inicio, fim, hoje);
+    const pontos = L.evolucao(d.metas, L.contas(d), inicio, fim, hoje);
     const reais = pontos.filter((p) => p.real !== null);
     const esq = 4, topo = 14, alto = 170, larg = largura - esq - 10;
     const dias = L.diasEntre(inicio, fim);
@@ -120,7 +120,7 @@ const Graficos = (function () {
     const ultimo = reais[reais.length - 1];
     // Os marcos aparecem na linha do previsto, com a cor da meta. Cheios quando estão feitos.
     const marcos = d.itens.filter((i) => i.tipo === "marco" && i.prazo >= inicio && i.prazo <= fim).map((i) =>
-      ({ i, meta: d.metas.find((m) => m.id === i.metaId), planeado: L.progressoGlobal(d.metas, d.itens.map((o) => ({ metaId: o.metaId, pontos: o.pontos, feito: o.prazo <= i.prazo }))) }));
+      ({ i, meta: d.metas.find((m) => m.id === i.metaId), planeado: L.progressoGlobal(d.metas, L.contas(d).map((o) => ({ metaId: o.metaId, pontos: o.pontos, feito: o.prazo <= i.prazo }))) }));
     const guia = svg("line", { y1: topo, y2: topo + alto, stroke: "var(--contorno)", visibility: "hidden" });
 
     const s = svg("svg", { width: largura, height: topo + alto + 26, role: "img",
@@ -155,8 +155,8 @@ const Graficos = (function () {
 
     const fins = L.MESES.map((nome, n) => [nome, L.fimDoMes(`2027-${String(n + 1).padStart(2, "0")}-01`)]);
     const ate = (data) => pontos.filter((p) => p.data <= data).pop();
-    const real = L.percentagem(L.progressoGlobal(d.metas, d.itens));
-    const previsto = L.percentagem(L.previstoGlobal(d.metas, d.itens, hoje));
+    const real = L.percentagem(L.progressoGlobal(d.metas, L.contas(d)));
+    const previsto = L.percentagem(L.previstoGlobal(d.metas, L.contas(d), hoje));
     const diferenca = real - previsto, mes = Organizar.objectivoDoMes(d, hoje);
     const distancia = Math.abs(diferenca) === 1 ? "1 ponto" : `${Math.abs(diferenca)} pontos`;
     return cartao({ titulo: "O meu ano", valor: real, unidade: "%", nota: previsto > 0 ? `Previsto para hoje: ${previsto}%` : `Objectivo para o fim de ${mes.nome}: ${mes.alvo}%`,
@@ -200,7 +200,7 @@ const Graficos = (function () {
 
   function diasComProgresso(d, hoje, largura) {
     const data = hoje < d.definicoes.inicio ? d.definicoes.inicio : hoje;
-    const { inicio, fim, dias } = L.diasActivos(d.itens, data);
+    const { inicio, fim, dias } = L.diasActivos(L.movimento(d), data);
     const diaSemana = (x) => (new Date(x + "T00:00:00Z").getUTCDay() + 6) % 7;
     const desvio = diaSemana(inicio);
     const colunas = Math.ceil((dias.length + desvio) / 7);

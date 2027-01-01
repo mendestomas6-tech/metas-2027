@@ -22,28 +22,37 @@
     const { inicio, fim, limiteSemanal } = d.definicoes;
     const doAno = d.metas.reduce((s, m) => s + m.peso, 0);
     const minutos = L.minutosPorMeta(d.tempos);
-    const metas = L.ordenarMetas(d.metas, d.itens).map((m) => {
-      const itens = d.itens.filter((i) => i.metaId === m.id);
+    const metas = L.ordenarMetas(d.metas, d.itens, hoje).map((m) => {
+      const itens = d.itens.filter((i) => i.metaId === m.id), contas = L.contas(d).filter((i) => i.metaId === m.id);
       return { id: m.id, nome: m.nome, curto: m.nome.replace(/\s*\(.+\)$/, ""), peso: m.peso, parte: doAno ? m.peso / doAno : 0,
-        cor: CORES[m.ordem >= 1 && m.ordem <= 8 ? m.ordem : 0], pontos: itens.reduce((s, i) => s + i.pontos, 0),
+        cor: CORES[m.ordem >= 1 && m.ordem <= 8 ? m.ordem : 0], pontos: contas.reduce((s, i) => s + i.pontos, 0),
         total: itens.length, feitas: itens.filter((i) => i.feito).length, atrasadas: itens.filter((i) => L.estaAtrasado(i, hoje)).length,
-        feito: L.progressoMeta(itens), previsto: L.progressoPrevisto(itens, hoje), minutos: minutos[m.id] || 0 };
+        feito: L.progressoMeta(contas), previsto: L.progressoPrevisto(contas, hoje), minutos: minutos[m.id] || 0 };
     });
-    const ate = (cumprido) => L.progressoGlobal(d.metas, d.itens.map((i) => ({ metaId: i.metaId, pontos: i.pontos, feito: cumprido(i) })));
+    // Rotinas mês a mês: quantas vezes cabem, quantas foram feitas e quantas já deviam estar.
+    const contasDoAno = L.contas(d), doMes = (x, n) => Number(x.slice(5, 7)) === n + 1;
+    const rotinas = (d.rotinas || []).filter((x) => x.pontos > 0).flatMap((x) => {
+      const vezes = contasDoAno.filter((i) => i.rotina && i.id.slice(0, i.id.lastIndexOf("#")) === x.id);
+      return L.MESES.map((_, n) => ({ id: x.id, metaId: x.metaId, texto: x.texto, pontos: x.pontos, doAno: vezes.length, mes: n,
+        vezes: vezes.filter((i) => doMes(i.prazo, n)).length, ateHoje: vezes.filter((i) => doMes(i.prazo, n) && i.prazo < hoje).length,
+        feitas: vezes.filter((i) => i.feito && doMes(i.feitoEm, n)).length })).filter((l) => l.vezes || l.feitas);
+    });
+    const ate = (cumprido, real) => L.progressoGlobal(d.metas, L.contas(d).map((i) => ({ metaId: i.metaId, pontos: i.pontos, valor: real ? i.valor : undefined, feito: cumprido(i) })));
+    const movimento = L.movimento(d);
     const prazos = L.itensPorMes(d.itens, Number(inicio.slice(0, 4)), hoje);
     const meses = L.MESES.map((nome, n) => {
       const de = `${inicio.slice(0, 4)}-${String(n + 1).padStart(2, "0")}-01`, ultimo = L.fimDoMes(de);
       return { nome, de, ate: ultimo, previsto: ate((i) => i.prazo <= ultimo),
-        feito: de > hoje ? null : ate((i) => i.feito && (!i.feitoEm || i.feitoEm <= ultimo)),
+        feito: de > hoje ? null : ate((i) => i.feito && (!i.feitoEm || i.feitoEm <= ultimo), true),
         feitas: prazos[n].feitos, porFazer: prazos[n].porFazer, atrasadas: prazos[n].atrasados,
-        activos: new Set(d.itens.filter((i) => i.feito && i.feitoEm >= de && i.feitoEm <= ultimo).map((i) => i.feitoEm)).size };
+        activos: new Set(movimento.filter((i) => i.feito && i.feitoEm >= de && i.feitoEm <= ultimo).map((i) => i.feitoEm)).size };
     });
     // As mesmas oito semanas do ecrã.
     const oitava = L.somarDias(inicio, 49);
     const semanas = L.tempoPorSemana(d.tempos, hoje < oitava ? oitava : hoje, 8);
     const passadas = semanas.filter((s) => s.ate >= inicio && s.de <= hoje);
-    return { hoje, inicio, fim, limite: limiteSemanal, metas, meses, semanas,
-      feito: L.progressoGlobal(d.metas, d.itens), previsto: L.previstoGlobal(d.metas, d.itens, hoje),
+    return { hoje, inicio, fim, limite: limiteSemanal, rotinas, diasDeRotina: [...new Set((d.registosRotina || []).filter((x) => x.feito).map((x) => x.data))].sort(), metas, meses, semanas,
+      feito: L.progressoGlobal(d.metas, L.contas(d)), previsto: L.previstoGlobal(d.metas, L.contas(d), hoje),
       emDia: metas.filter((m) => !m.atrasadas).length, total: d.itens.length,
       feitas: d.itens.filter((i) => i.feito).length, atrasadas: d.itens.filter((i) => L.estaAtrasado(i, hoje)).length,
       minutos: d.tempos.reduce((s, t) => s + t.minutos, 0),
@@ -252,6 +261,9 @@
     const tempos = d.tempos.slice().sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
     const uM = P + Math.max(1, r.metas.length), uT = P + Math.max(1, itens.length), uH = P + Math.max(1, tempos.length);
     const col = (folha, c, ultima) => `${folha}!$${c}$${P + 1}:$${c}$${ultima}`;
+    // Sem rotinas, a folha não existe e as fórmulas ficam mais simples.
+    const ha = r.rotinas.length > 0, uR = P + r.rotinas.length, uD = P + Math.max(1, r.diasDeRotina.length);
+    const Ro = (c) => col("Rotinas", c, uR), mais = (formula) => (ha ? "+" + formula : ""), diasR = `Rotinas!$M$${P + 1}:$M$${uD}`;
     const T = (c) => col("Tarefas", c, uT), M = (c) => col("Metas", c, uM), H = (c) => col("Tempo", c, uH), HOJE = "Resumo!$B$4";
 
     const tarefas = itens.map((i, n) => {
@@ -259,27 +271,45 @@
       return [[nomes.get(i.metaId), "mudaTexto"], [i.texto, "mudaTexto"], [L.TIPOS[i.tipo] ? L.TIPOS[i.tipo].nome : "Marco", "mudaTexto"], [diaExcel(i.prazo), "mudaPrazo"], [i.feito ? "Sim" : "Não", "mudaSim"],
         i.feito && i.feitoEm ? [diaExcel(i.feitoEm), "mudaPrazo"] : ["", "mudaPrazo"], [i.pontos, "mudaInteiro"],
         [i.feito ? "Feita" : i.prazo < hoje ? "Em atraso" : "Por fazer", "estado", `IF(D${l}="","",IF(E${l}="Sim","Feita",IF(D${l}<${HOJE},"Em atraso","Por fazer")))`],
-        [valor, "percentagem", `IFERROR(G${l}/SUMIF(${T("A")},A${l},${T("G")})*SUMIF(${M("A")},A${l},${M("B")})/SUM(${M("B")}),0)`]];
+        [valor, "percentagem", `IFERROR(G${l}/SUMIF(${M("A")},A${l},${M("J")})*SUMIF(${M("A")},A${l},${M("B")})/SUM(${M("B")}),0)`]];
     });
     const colunasT = ["Meta", "Tarefa", "Tipo", "Prazo", "Feita", "Feita em", "Pontos", "Estado", "Vale no ano"];
 
     const metas = r.metas.map((m, n) => {
-      const l = P + 1 + n, soma = (resto) => `IFERROR(SUMIFS(${T("G")},${T("A")},A${l},${resto})/SUMIF(${T("A")},A${l},${T("G")}),0)`;
+      const l = P + 1 + n, soma = (resto, daRotina) => `IFERROR((SUMIFS(${T("G")},${T("A")},A${l},${resto})${mais(`SUMIF(${Ro("A")},A${l},${Ro(daRotina)})`)})/J${l},0)`;
       return [[nomes.get(m.id), "linha"], [m.peso, "mudaInteiro"], [m.parte, "percentagem", `IFERROR(B${l}/SUM(${M("B")}),0)`],
         [m.total, "inteiro", `COUNTIF(${T("A")},A${l})`], [m.feitas, "inteiro", `COUNTIFS(${T("A")},A${l},${T("E")},"Sim")`], [m.atrasadas, "inteiro", `COUNTIFS(${T("A")},A${l},${T("H")},"Em atraso")`],
-        [m.feito, "percentagem", soma(`${T("E")},"Sim"`)], [m.previsto, "percentagem", soma(`${T("D")},"<"&${HOJE}`)],
-        [m.minutos / 1440, "horas", `SUMIF(${H("B")},A${l},${H("C")})/1440`]];
+        [m.feito, "percentagem", soma(`${T("E")},"Sim"`, "I")], [m.previsto, "percentagem", soma(`${T("D")},"<"&${HOJE}`, "J")],
+        [m.minutos / 1440, "horas", `SUMIF(${H("B")},A${l},${H("C")})/1440`],
+        [m.pontos, "inteiro", `SUMIF(${T("A")},A${l},${T("G")})${mais(`SUMIF(${Ro("A")},A${l},${Ro("H")})`)}`]];
     });
 
     const DIAS = Array.from({ length: 31 }, (_, n) => n).join(",");
     const meses = r.meses.map((m, n) => {
       const l = P + 1 + n, noMes = `${T("D")},">="&B${l},${T("D")},"<="&C${l},${T("H")}`;
       return [[m.nome, "linha"], [diaExcel(m.de), "data"], [diaExcel(m.ate), "data", `EOMONTH(B${l},0)`],
-        [m.previsto, "percentagem", `SUMIFS(${T("I")},${T("D")},"<="&C${l})`],
-        [m.feito === null ? "" : m.feito, "percentagem", `IF(B${l}>${HOJE},"",SUMIFS(${T("I")},${T("E")},"Sim",${T("F")},"<="&C${l})+SUMIFS(${T("I")},${T("E")},"Sim",${T("F")},"="))`],
+        [m.previsto, "percentagem", `SUMIFS(${T("I")},${T("D")},"<="&C${l})${mais(`SUMIFS(${Ro("K")},${Ro("C")},"<="&C${l})`)}`],
+        [m.feito === null ? "" : m.feito, "percentagem", `IF(B${l}>${HOJE},"",SUMIFS(${T("I")},${T("E")},"Sim",${T("F")},"<="&C${l})+SUMIFS(${T("I")},${T("E")},"Sim",${T("F")},"=")${mais(`SUMIFS(${Ro("L")},${Ro("C")},"<="&C${l})`)})`],
         [m.feitas, "inteiro", `COUNTIFS(${noMes},"Feita")`], [m.porFazer, "inteiro", `COUNTIFS(${noMes},"Por fazer")`], [m.atrasadas, "inteiro", `COUNTIFS(${noMes},"Em atraso")`],
-        [m.activos, "inteiro", `SUMPRODUCT(--(COUNTIFS(${T("F")},B${l}+{${DIAS}},${T("F")},"<="&C${l},${T("E")},"Sim")>0))`]];
+        [m.activos, "inteiro", `SUMPRODUCT(--(COUNTIFS(${T("F")},B${l}+{${DIAS}},${T("F")},"<="&C${l},${T("E")},"Sim")${mais(`COUNTIFS(${diasR},B${l}+{${DIAS}},${diasR},"<="&C${l})`)}>0))`]];
     });
+
+    /* Uma linha por rotina e por mês. Com 80% das vezes feitas, a rotina vale os pontos todos:
+       por isso os pontos de cada mês são o que falta até ao tecto, e não uma conta directa. */
+    const nomesR = new Map(), usadosR = new Set();
+    for (const x of r.rotinas) if (!nomesR.has(x.id)) { let n = x.texto, k = 2; while (usadosR.has(n.toLowerCase())) n = `${x.texto} (${k++})`; usadosR.add(n.toLowerCase()); nomesR.set(x.id, n); }
+    const ateAoTecto = (x, n) => Math.min(x.pontos, n * x.pontos / (0.8 * x.doAno));
+    const valeDaMeta = (x) => { const m = pontosDa.get(x.metaId); return m.pontos ? m.parte / m.pontos : 0; };
+    const linhasR = r.rotinas.map((x, n) => {
+      const l = P + 1 + n, antes = r.rotinas.filter((y) => y.id === x.id && y.mes < x.mes).reduce((s, y) => s + y.feitas, 0);
+      const feitos = ateAoTecto(x, antes + x.feitas) - ateAoTecto(x, antes), total = x.pontos * x.vezes / x.doAno, devia = x.pontos * x.ateHoje / x.doAno;
+      const acumulado = (sinal) => `MIN(G${l},SUMIFS(${Ro("E")},${Ro("B")},B${l},${Ro("C")},"${sinal}"&C${l})*G${l}/(0.8*SUMIF(${Ro("B")},B${l},${Ro("D")})))`;
+      const valeUm = `SUMIF(${M("A")},A${l},${M("C")})/SUMIF(${M("A")},A${l},${M("J")})`;
+      return [[nomes.get(x.metaId), "linha"], [nomesR.get(x.id), "linha"], [diaExcel(r.meses[x.mes].ate), "data"], [x.vezes, "inteiro"], [x.feitas, "mudaInteiro"], [x.ateHoje, "mudaInteiro"], [x.pontos, "inteiro"],
+        [total, "inteiro", `G${l}*D${l}/SUMIF(${Ro("B")},B${l},${Ro("D")})`], [feitos, "inteiro", `${acumulado("<=")}-${acumulado("<")}`], [devia, "inteiro", `G${l}*F${l}/SUMIF(${Ro("B")},B${l},${Ro("D")})`],
+        [total * valeDaMeta(x), "percentagem", `IFERROR(H${l}*${valeUm},0)`], [feitos * valeDaMeta(x), "percentagem", `IFERROR(I${l}*${valeUm},0)`]];
+    });
+    for (let n = 0; n < Math.max(1, r.diasDeRotina.length); n++) { linhasR[n] = linhasR[n] || Array(12).fill(null); linhasR[n].push(r.diasDeRotina[n] ? [diaExcel(r.diasDeRotina[n]), "data"] : ["", "data"]); }
 
     const registos = tempos.map((t) => [[diaExcel(t.data), "mudaDia"], [nomes.get(t.metaId) || "", "mudaTexto"], [t.minutos, "mudaInteiro"]]);
     if (!registos.length) registos.push([["", "mudaDia"], ["", "mudaTexto"], ["", "mudaInteiro"]]);
@@ -293,8 +323,8 @@
     const S1 = (nome, valor, estilo, formula) => [[nome, "rotulo"], [valor, estilo, formula]];
     const resumo = [[["Metas 2027", "titulo"]], [["Muda os valores a azul em qualquer folha. O resto calcula-se sozinho.", "nota"]], [],
       S1("Data de referência", diaExcel(hoje), "mudaData"), S1("Limite por semana", r.limite / 1440, "mudaHoras"), [],
-      S1("Feito", r.feito, "grandePct", `SUMIFS(${T("I")},${T("E")},"Sim")`),
-      S1("Previsto até à data", r.previsto, "grandePct", `SUMIFS(${T("I")},${T("D")},"<"&${HOJE})`),
+      S1("Feito", r.feito, "grandePct", `SUMIFS(${T("I")},${T("E")},"Sim")${mais(`SUM(${Ro("L")})`)}`),
+      S1("Previsto até à data", r.previsto, "grandePct", `SUMIFS(${T("I")},${T("D")},"<"&${HOJE})${mais(`SUMPRODUCT(${Ro("J")}*SUMIF(${M("A")},${Ro("A")},${M("C")})/SUMIF(${M("A")},${Ro("A")},${M("J")}))`)}`),
       S1("Metas em dia", r.emDia, "grandeInteiro", `COUNTIF(${M("F")},0)`),
       S1("Tarefas feitas", r.feitas, "grandeInteiro", `COUNTIF(${T("E")},"Sim")`),
       S1("Tarefas por fazer", r.total - r.feitas, "grandeInteiro", `COUNTIF(${T("E")},"Não")`),
@@ -312,12 +342,14 @@
     const nMetas = uM + 1;
     return livro([
       { nome: "Resumo", larguras: [24, 16, 3, 12, 12, 12, 12, 12, 12], linhas: resumo, graficos: [{ de: [3, 2], ate: [10, 21], g: gAno }] },
-      { nome: "Metas", larguras: [44, 9, 12, 10, 10, 11, 10, 10, 10], fixas: P, linhas: [...topo("Metas", "O peso diz quanto cada meta conta no ano."), cabecas(["Meta", "Peso", "Vale no ano", "Tarefas", "Feitas", "Em atraso", "Feito", "Previsto", "Tempo"]), ...metas],
+      { nome: "Metas", larguras: [44, 9, 12, 10, 10, 11, 10, 10, 10, 9], fixas: P, linhas: [...topo("Metas", "O peso diz quanto cada meta conta no ano."), cabecas(["Meta", "Peso", "Vale no ano", "Tarefas", "Feitas", "Em atraso", "Feito", "Previsto", "Tempo", "Pontos"]), ...metas],
         graficos: [{ de: [0, nMetas], ate: [3, nMetas + 18], g: gMetas }, { de: [3, nMetas], ate: [9, nMetas + 18], g: gPeso }] },
       { nome: "Tarefas", larguras: [40, 48, 13, 14, 9, 14, 10, 13, 13], fixas: P, linhas: [...topo("Tarefas", "Muda Feita para Sim e escreve a data: os gráficos acompanham."), cabecas(colunasT), ...tarefas],
         tabela: { nome: "tblTarefas", ref: `A${P}:I${uT}`, colunas: colunasT },
         regras: `<conditionalFormatting sqref="H${P + 1}:H${uT}"><cfRule type="cellIs" dxfId="0" priority="1" operator="equal"><formula>"Em atraso"</formula></cfRule><cfRule type="cellIs" dxfId="1" priority="2" operator="equal"><formula>"Feita"</formula></cfRule></conditionalFormatting>`,
         escolhas: `<dataValidations count="2">${escolha(`E${P + 1}:E${uT}`, '"Sim,Não"')}${escolha(`A${P + 1}:A${uT}`, M("A"))}</dataValidations>` },
+      ...(ha ? [{ nome: "Rotinas", larguras: [36, 48, 13, 8, 8, 12, 9, 11, 9, 10, 12, 12, 14], fixas: P, linhas: [...topo("Rotinas", "Uma linha por mês. Com 80% das vezes feitas, a rotina conta por inteiro."),
+        cabecas(["Meta", "Rotina", "Mês", "Vezes", "Feitas", "Até à data", "Pontos", "Pontos do mês", "Feitos", "Previstos", "Vale no ano", "Feito no ano", "Dias com rotinas"]), ...linhasR] }] : []),
       { nome: "Meses", larguras: [9, 13, 13, 11, 11, 10, 11, 11, 13], fixas: P, linhas: [...topo("Meses", "Feito e previsto são acumulados até ao fim de cada mês."), cabecas(["Mês", "De", "Até", "Previsto", "Feito", "Feitas", "Por fazer", "Em atraso", "Dias activos"]), ...meses],
         graficos: [{ de: [0, P + 13], ate: [9, P + 31], g: gPrazos }] },
       { nome: "Tempo", larguras: [14, 40, 10, 3, 14, 10, 10], fixas: P, linhas: [...topo("Tempo", "À esquerda os registos, à direita a soma de cada semana."), [...cabecas(["Data", "Meta", "Minutos"]), null, ...cabecas(["Semana de", "Tempo", "Limite"])], ...linhasTempo],

@@ -7,7 +7,7 @@
   "use strict";
 
   const FORMATO = "metas-2027";
-  const VERSAO = 1;
+  const VERSAO = 2; // 2: rotinas, registos das rotinas e plano. Os ficheiros da 1 continuam a abrir.
   const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
   const AREAS = {
     pessoal: "Pessoal",
@@ -86,23 +86,26 @@
 
   /* ---------- Progresso e estados ---------- */
 
+  // O que se repete não acumula: uma falha fica como falha e segue-se em frente.
   function estaAtrasado(item, hoje) {
-    return !item.feito && item.prazo < hoje;
+    return !item.feito && item.prazo < hoje && !item.serieId && !item.rotina;
   }
+  const falhou = (item, hoje) => !item.feito && item.prazo < hoje && !!item.serieId;
 
   // Fracção de 0 a 1: pontos feitos / total de pontos.
   function progressoMeta(itens) {
     const total = itens.reduce((s, i) => s + i.pontos, 0);
     if (total === 0) return 0;
-    return itens.reduce((s, i) => s + (i.feito ? i.pontos : 0), 0) / total;
+    return itens.reduce((s, i) => s + (i.feito ? (i.valor === undefined ? i.pontos : i.valor) : 0), 0) / total;
   }
 
   // Média das metas, cada uma com o seu peso.
   function progressoGlobal(metas, itens) {
     const total = metas.reduce((s, m) => s + m.peso, 0);
     if (total === 0) return 0;
-    return metas.reduce(
-      (s, m) => s + m.peso * progressoMeta(itens.filter((i) => i.metaId === m.id)), 0) / total;
+    const porMeta = new Map(metas.map((m) => [m.id, []]));
+    for (const i of itens) if (porMeta.has(i.metaId)) porMeta.get(i.metaId).push(i);
+    return metas.reduce((s, m) => s + m.peso * progressoMeta(porMeta.get(m.id)), 0) / total;
   }
 
   // Arredonda para baixo: 100% só aparece quando está mesmo tudo feito.
@@ -111,7 +114,8 @@
   }
 
   function estadoMeta(itens, hoje, temTempo) {
-    if (itens.length > 0 && itens.every((i) => i.feito)) return "Concluída";
+    // Uma rotina está cumprida com 80% das vezes feitas, por isso vale a percentagem e não a lista.
+    if (itens.length > 0 && itens.every((i) => i.feito || i.rotina) && progressoMeta(itens) > 1 - 1e-9) return "Concluída";
     if (itens.some((i) => estaAtrasado(i, hoje))) return "Atrasada";
     if (temTempo || itens.some((i) => i.feito)) return "Em curso";
     return "Por iniciar";
@@ -122,14 +126,14 @@
       a.prazo < b.prazo ? -1 : a.prazo > b.prazo ? 1 : b.pontos - a.pontos);
   }
 
-  function proximaAccao(itens) {
-    return ordenarItens(itens.filter((i) => !i.feito))[0] || null;
+  function proximaAccao(itens, hoje) {
+    return ordenarItens(itens.filter((i) => !i.feito && !(hoje && falhou(i, hoje))))[0] || null;
   }
 
   // As mais urgentes primeiro; as que não têm nada por fazer ficam no fim.
-  function ordenarMetas(metas, itens) {
+  function ordenarMetas(metas, itens, hoje) {
     const proximo = new Map(metas.map((m) => {
-      const p = proximaAccao(itens.filter((i) => i.metaId === m.id));
+      const p = proximaAccao(itens.filter((i) => i.metaId === m.id), hoje);
       return [m.id, p ? p.prazo : "9999-12-31"];
     }));
     return metas.slice().sort((a, b) => {
@@ -148,12 +152,12 @@
     datas.push(fim);
     if (hoje > inicio && hoje < fim && !datas.includes(hoje)) datas.push(hoje);
     datas.sort();
-    const ate = (d, cumprido) => progressoGlobal(metas,
-      itens.map((i) => ({ metaId: i.metaId, pontos: i.pontos, feito: cumprido(i, d) })));
+    const ate = (d, cumprido, real) => progressoGlobal(metas,
+      itens.map((i) => ({ metaId: i.metaId, pontos: i.pontos, valor: real ? i.valor : undefined, feito: cumprido(i, d) })));
     return datas.map((data) => ({
       data,
       planeado: ate(data, (i, d) => i.prazo <= d),
-      real: data <= hoje ? ate(data, (i, d) => i.feito && (i.feitoEm || inicio) <= d) : null,
+      real: data <= hoje ? ate(data, (i, d) => i.feito && (i.feitoEm || inicio) <= d, true) : null,
     }));
   }
 
@@ -205,6 +209,183 @@
     return soma;
   }
 
+  /* ---------- Rotinas ---------- */
+
+  /* Uma rotina tem dias certos ("dias", 0 = domingo, ou "cadaDias", a contar do início) ou só "vezesPorSemana".
+     O que foi feito está nos registos: { id, rotinaId, data, feito }. */
+  const BASTA = 0.8; // com 80% das vezes, a rotina vale os pontos todos
+  const temDias = (r) => Boolean(r.dias || r.cadaDias);
+  const naRotina = (r, d) => d >= r.inicio && d <= r.fim;
+  const calha = (r, d) => naRotina(r, d) && (r.cadaDias ? diasEntre(r.inicio, d) % r.cadaDias === 0 : r.dias.includes(diaDaSemana(d)));
+  const idDoRegisto = (r, d) => `${r.id}-${d}`;
+  const horaDaRotina = (r, d) => (r.horas && r.horas[diaDaSemana(d)]) || r.hora || null;
+  const segundaDe = (d) => somarDias(fimDaSemana(d), -6);
+
+  // As vezes que o plano pede, por ordem. Por semana, contam as semanas que começam dentro da rotina.
+  const vezesGuardadas = new WeakMap();
+  function vezesDaRotina(r) {
+    if (vezesGuardadas.has(r)) return vezesGuardadas.get(r);
+    const vezes = [];
+    for (let d = r.inicio; d <= r.fim; d = somarDias(d, 1)) {
+      if (temDias(r)) { if (calha(r, d)) vezes.push({ de: d, ate: d }); }
+      else if (diaDaSemana(d) === 1) { const ate = somarDias(d, 6); for (let n = 0; n < r.vezesPorSemana; n++) vezes.push({ de: d, ate: ate < r.fim ? ate : r.fim }); }
+    }
+    vezesGuardadas.set(r, vezes);
+    return vezes;
+  }
+
+  function diasFeitos(registos) {
+    const feitos = new Map();
+    for (const x of registos) if (x.feito) { if (!feitos.has(x.rotinaId)) feitos.set(x.rotinaId, new Set()); feitos.get(x.rotinaId).add(x.data); }
+    return feitos;
+  }
+
+  /* As rotinas contadas como itens, para os mesmos cálculos servirem para tudo.
+     "pontos" é a parte prevista de cada vez; "valor" é o que essa vez já deu, até ao total da rotina. */
+  function itensDasRotinas(rotinas, registos) {
+    const feitos = diasFeitos(registos), todos = [];
+    for (const r of rotinas) {
+      const vezes = r.pontos > 0 ? vezesDaRotina(r) : [];
+      const porUsar = [...(feitos.get(r.id) || [])].sort();
+      const itens = vezes.map((v, n) => {
+        const k = porUsar.findIndex((d) => d >= v.de && d <= v.ate), feitoEm = k < 0 ? null : porUsar.splice(k, 1)[0];
+        return { id: `${r.id}#${n}`, metaId: r.metaId, texto: r.texto, tipo: "rotina", rotina: true, prazo: v.ate, pontos: r.pontos / vezes.length, feito: !!feitoEm, feitoEm };
+      });
+      let resta = r.pontos;
+      for (const i of itens.filter((x) => x.feito).sort((a, b) => (a.feitoEm < b.feitoEm ? -1 : 1))) {
+        i.valor = Math.min(resta, r.pontos / (BASTA * vezes.length));
+        resta -= i.valor;
+      }
+      todos.push(...itens);
+    }
+    return todos;
+  }
+
+  // Tudo o que conta para a percentagem. Só se refaz quando os dados mudam.
+  let ultimasContas = {};
+  function contas(d) {
+    const u = ultimasContas;
+    if (u.itens === d.itens && u.rotinas === d.rotinas && u.registos === d.registosRotina) return u.contas;
+    const resultado = d.rotinas && d.rotinas.length ? d.itens.concat(itensDasRotinas(d.rotinas, d.registosRotina || [])) : d.itens;
+    ultimasContas = { itens: d.itens, rotinas: d.rotinas, registos: d.registosRotina, contas: resultado };
+    return resultado;
+  }
+  // As tarefas e cada vez que uma rotina foi feita, para saber em que dias houve movimento.
+  const movimento = (d) => d.itens.concat((d.registosRotina || []).filter((x) => x.feito).map((x) => {
+    const r = d.rotinas.find((y) => y.id === x.rotinaId);
+    return { metaId: r && r.metaId, prazo: x.data, pontos: 0, feito: true, feitoEm: x.data };
+  }));
+
+  // O que cada vez pede, quando a rotina muda de texto de vez para vez.
+  function textoDaVez(r, data) {
+    if (!r.textos) return "";
+    const n = vezesDaRotina(r).findIndex((v) => data >= v.de && data <= v.ate);
+    return r.textos[n] || "";
+  }
+
+  // As de dias certos, por hora, e as que só têm um número por semana.
+  function rotinasDoDia(d, data) {
+    const feitos = diasFeitos(d.registosRotina || []), certas = [], livres = [], semana = segundaDe(data);
+    for (const r of d.rotinas || []) {
+      const dias = feitos.get(r.id) || new Set();
+      const v = { rotina: r, data, feito: dias.has(data), hora: horaDaRotina(r, data), texto: textoDaVez(r, data) };
+      if (temDias(r)) { if (calha(r, data)) certas.push(v); }
+      else if (naRotina(r, data)) livres.push(Object.assign(v, { feitas: [...dias].filter((x) => x >= semana && x <= somarDias(semana, 6)).length, vezes: r.vezesPorSemana }));
+    }
+    const ordem = (v) => v.hora || "99";
+    return { certas: certas.sort((a, b) => (ordem(a) < ordem(b) ? -1 : ordem(a) > ordem(b) ? 1 : 0)), livres };
+  }
+
+  // Num período maior: vezes feitas e pedidas. Rotinas seguidas com o mesmo texto aparecem juntas.
+  function rotinasDoPeriodo(d, de, ate) {
+    const feitos = diasFeitos(d.registosRotina || []), juntas = new Map();
+    for (const r of d.rotinas || []) {
+      const vezes = vezesDaRotina(r).filter((v) => v.ate >= de && v.ate <= ate), porUsar = [...(feitos.get(r.id) || [])];
+      if (!vezes.length) continue;
+      let n = 0;
+      for (const v of vezes) { const k = porUsar.findIndex((x) => x >= v.de && x <= v.ate); if (k >= 0) { porUsar.splice(k, 1); n++; } }
+      const j = juntas.get(r.texto) || { rotina: r, feitas: 0, vezes: 0 };
+      j.feitas += n; j.vezes += vezes.length;
+      juntas.set(r.texto, j);
+    }
+    return [...juntas.values()];
+  }
+
+  // Os dias que já passaram sem nada marcado. Só nas rotinas com dias certos.
+  function falhasPorRegistar(rotinas, registos, hoje) {
+    const ha = new Set(registos.map((x) => x.id)), falhas = [];
+    for (const r of rotinas) if (temDias(r)) for (const v of vezesDaRotina(r)) {
+      if (v.de >= hoje) break;
+      if (!ha.has(idDoRegisto(r, v.de))) falhas.push({ id: idDoRegisto(r, v.de), rotinaId: r.id, data: v.de, feito: false });
+    }
+    return falhas;
+  }
+
+  function descreverVezes(r) {
+    if (r.cadaDias) return r.cadaDias === 2 ? "Dia sim, dia não" : `De ${r.cadaDias} em ${r.cadaDias} dias`;
+    if (r.vezesPorSemana) return r.vezesPorSemana === 1 ? "1 vez por semana" : `${r.vezesPorSemana} vezes por semana`;
+    if (r.dias.length === 7) return "Todos os dias";
+    const nomes = r.dias.slice().sort((a, b) => (a || 7) - (b || 7)).map((n) => DIAS[n].replace("-feira", "").toLowerCase());
+    const texto = nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes[nomes.length - 1]}` : nomes[0];
+    return texto[0].toUpperCase() + texto.slice(1);
+  }
+
+  /* Muda os dias de uma rotina a partir de uma data. O que já passou fica como estava:
+     a rotina antiga acaba na véspera e nasce outra, com os textos que faltam e a sua parte dos pontos. */
+  function mudarDias(antiga, nova, desde, id) {
+    if (desde <= antiga.inicio) return [nova];
+    const fechada = Object.assign({}, antiga, { fim: somarDias(desde, -1), editada: true });
+    const seguinte = Object.assign({}, nova, { id, inicio: desde });
+    const a = vezesDaRotina(fechada).length, b = vezesDaRotina(seguinte).length;
+    if (!a) return [nova.inicio === desde ? nova : Object.assign({}, nova, { inicio: desde })];
+    if (antiga.textos) { fechada.textos = antiga.textos.slice(0, a); seguinte.textos = antiga.textos.slice(a); }
+    fechada.pontos = nova.pontos * a / (a + b);
+    seguinte.pontos = nova.pontos * b / (a + b);
+    return [fechada, seguinte];
+  }
+
+  /* ---------- Juntar um plano ---------- */
+
+  /* Um ficheiro com "modo": "juntar" acrescenta e actualiza, sem apagar o que já foi feito.
+     Juntar duas vezes o mesmo plano não muda nada. Devolve os dados e o que entra, muda, sai e fica. */
+  function juntarPlano(app, plano) {
+    const retirar = Object.assign({ metas: [], itens: [] }, plano.retirar);
+    const r = { entram: { metas: [], itens: [], rotinas: [] }, mudam: { metas: [], itens: [], rotinas: [] }, saem: { metas: [], itens: [] }, ficam: [] };
+    const igual = (a, b) => Object.keys(b).every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+    const doPlano = new Map(plano.itens.map((i) => [i.id, i]));
+    // Uma meta retirada só sai sem nada feito, sem tempo registado e sem tarefas ou rotinas criadas à mão.
+    const mexida = (id) => app.itens.some((i) => i.metaId === id && (i.feito || (!retirar.itens.includes(i.id) && !doPlano.has(i.id)))) ||
+      app.tempos.some((t) => t.metaId === id) || app.rotinas.some((x) => x.metaId === id);
+    const sai = (m) => retirar.metas.includes(m.id) && !plano.metas.some((x) => x.id === m.id) && !mexida(m.id);
+
+    const juntarLista = (nome, actuais, novos, protegido) => {
+      const porId = new Map(novos.map((x) => [x.id, x]));
+      const lista = actuais.map((x) => {
+        const novo = porId.get(x.id);
+        porId.delete(x.id);
+        if (!novo || protegido(x) || igual(x, novo)) return x;
+        r.mudam[nome].push(novo);
+        return Object.assign({}, x, novo);
+      });
+      r.entram[nome].push(...porId.values());
+      return [...lista, ...porId.values()];
+    };
+    for (const m of app.metas) if (sai(m)) r.saem.metas.push(m); else if (retirar.metas.includes(m.id)) r.ficam.push(m);
+    const metas = juntarLista("metas", app.metas.filter((m) => !r.saem.metas.includes(m)), plano.metas, () => false);
+    const ficaram = new Set(r.ficam.map((m) => m.id));
+    const itens = juntarLista("itens", app.itens.filter((i) => {
+      const fora = !i.feito && !doPlano.has(i.id) && retirar.itens.includes(i.id) && !ficaram.has(i.metaId);
+      if (fora) r.saem.itens.push(i);
+      return !fora;
+    }), plano.itens, (i) => i.feito || i.editada); // o que está feito nunca muda
+    const rotinas = juntarLista("rotinas", app.rotinas, plano.rotinas, (x) => x.editada);
+    const emEspera = [...app.emEspera, ...plano.emEspera.filter((e) => !app.emEspera.some((x) => x.id === e.id) && !ficaram.has(e.id.replace("espera-", "")))];
+    return Object.assign(r, { dados: Object.assign({}, app, { metas, itens, rotinas, emEspera,
+      definicoes: app.definicoes || plano.definicoes,
+      horasPlaneadas: plano.horasPlaneadas && plano.horasPlaneadas.length ? plano.horasPlaneadas : app.horasPlaneadas,
+      plano: plano.trimestres || plano.semanaMa ? { trimestres: plano.trimestres || [], semanaMa: plano.semanaMa || null } : app.plano }) });
+  }
+
   /* ---------- Ecrã Hoje ---------- */
 
   const VISTAS = { dia: "Dia", semana: "Semana", mes: "Mês", trimestre: "Trimestre", semestre: "Semestre", ano: "Ano" };
@@ -236,15 +417,16 @@
   function itensDoPeriodo(itens, de, ate, hoje) {
     const actual = de <= hoje && hoje <= ate;
     const dentro = (d) => !!d && d >= de && d <= ate;
-    const r = { acumuladas: [], porFazer: [], feitas: [], aSeguir: [] };
+    const r = { acumuladas: [], porFazer: [], feitas: [], falhadas: [], aSeguir: [] };
     for (const i of ordenarItens(itens)) {
       if (i.feito) { if (dentro(i.prazo) || dentro(i.feitoEm)) r.feitas.push(i); }
+      else if (falhou(i, hoje)) { if (dentro(i.prazo)) r.falhadas.push(i); }
       else if (i.prazo < hoje) { if (actual || dentro(i.prazo)) r.acumuladas.push(i); }
       else if (dentro(i.prazo)) r.porFazer.push(i);
       else if (actual) r.aSeguir.push(i);
     }
     r.aSeguir = r.aSeguir.slice(0, 3);
-    r.total = r.acumuladas.length + r.porFazer.length + r.feitas.length;
+    r.total = r.acumuladas.length + r.porFazer.length + r.feitas.length + r.falhadas.length;
     return r;
   }
 
@@ -321,7 +503,8 @@
       formato: FORMATO, versao: VERSAO,
       definicoes: d.definicoes, metas: d.metas, itens: d.itens, emEspera: d.emEspera,
       horasPlaneadas: d.horasPlaneadas, tempos: d.tempos, meses: d.meses,
-    }, d.perfil ? { perfil: d.perfil } : {});
+      rotinas: d.rotinas || [], registosRotina: d.registosRotina || [],
+    }, d.plano ? { plano: d.plano } : {}, d.perfil ? { perfil: d.perfil } : {});
   }
 
   const precisaDeCopia = (ultima, hoje) => !!ultima && diasEntre(ultima, hoje) > 30;
@@ -345,7 +528,7 @@
 
   /* ---------- Calendário do iPhone (formato iCalendar) ---------- */
 
-  function calendario(metas, itens, agora) {
+  function calendario(metas, itens, agora, rotinas = [], hoje = "") {
     const texto = (t) => t.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
     const dia = (d) => d.replace(/-/g, "");
     // Cada linha tem no máximo 75 bytes; as maiores continuam na seguinte.
@@ -372,6 +555,23 @@
         linhas.push("BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${texto(i.texto)}`, `TRIGGER:${quando}`, "END:VALARM");
       linhas.push("END:VEVENT");
     }
+    // Rotinas com hora: um só evento que se repete, no fuso do aparelho. Horas diferentes dão eventos diferentes.
+    for (const r of rotinas) {
+      const porHora = new Map();
+      for (const v of temDias(r) ? vezesDaRotina(r) : []) {
+        const hora = v.de >= hoje && horaDaRotina(r, v.de);
+        if (hora && !porHora.has(hora)) porHora.set(hora, { primeira: v.de, dias: new Set() });
+        if (hora) porHora.get(hora).dias.add(["SU", "MO", "TU", "WE", "TH", "FR", "SA"][diaDaSemana(v.de)]);
+      }
+      for (const [hora, { primeira, dias }] of porHora) {
+        const regra = r.cadaDias ? `FREQ=DAILY;INTERVAL=${r.cadaDias}` : `FREQ=WEEKLY;BYDAY=${[...dias].join(",")}`;
+        linhas.push("BEGIN:VEVENT", `UID:${texto(r.id)}-${hora.replace(":", "")}@metas-2027`,
+          `DTSTAMP:${agora.toISOString().replace(/[-:]|\.\d+/g, "")}`,
+          `DTSTART:${dia(primeira)}T${hora.replace(":", "")}00`, `DURATION:PT${r.minutos || 15}M`, `RRULE:${regra};UNTIL=${dia(r.fim)}T235959`,
+          `SUMMARY:${texto(r.texto)}`, `DESCRIPTION:${texto(nomes.get(r.metaId) || "")}`,
+          "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${texto(r.texto)}`, "TRIGGER:PT0M", "END:VALARM", "END:VEVENT");
+      }
+    }
     linhas.push("END:VCALENDAR");
     return linhas.map(dobrar).join("\r\n") + "\r\n";
   }
@@ -382,7 +582,7 @@
   function limparTestes(dados) {
     return Object.assign({}, dados, {
       itens: dados.itens.map((i) => Object.assign({}, i, { feito: false, feitoEm: null })),
-      tempos: [],
+      tempos: [], registosRotina: [],
       meses: (dados.meses || []).map((m) => Object.assign({}, m, {
         blocos: Object.fromEntries(Object.entries(m.blocos).map(([a, linhas]) => [a, linhas.map((l) => ({ texto: l.texto, feito: false }))])),
       })),
@@ -399,7 +599,7 @@
 
     if (!objecto(d) || d.formato !== FORMATO) erro("Este ficheiro não é da app Metas 2027.");
     if (d.versao > VERSAO) erro("O ficheiro é de uma versão mais recente da app. Actualiza a app e tenta outra vez.");
-    if (d.versao !== VERSAO) erro("O ficheiro é de uma versão que esta app não conhece.");
+    if (d.versao !== 1 && d.versao !== VERSAO) erro("O ficheiro é de uma versão que esta app não conhece.");
     for (const lista of ["metas", "itens", "emEspera"])
       if (!Array.isArray(d[lista])) erro(`Falta a lista "${lista}" no ficheiro.`);
 
@@ -460,7 +660,30 @@
     if (d.horasPlaneadas !== undefined && !(Array.isArray(d.horasPlaneadas) &&
         d.horasPlaneadas.every((h) => objecto(h) && Array.isArray(h.meses) && objecto(h.minutos))))
       erro("A tabela de horas por semana está errada.");
-    return d;
+
+    const hora = (x) => x == null || (typeof x === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(x));
+    const textos = (x) => x === undefined || (Array.isArray(x) && x.every((t) => typeof t === "string"));
+    const inteiro = (x, de, ate) => Number.isInteger(x) && x >= de && x <= ate;
+    const { rotinas = [], registosRotina = [], retirar, plano } = d;
+    if (!Array.isArray(rotinas) || !Array.isArray(registosRotina)) erro("As rotinas estão erradas.");
+    const idsRotinas = ids(rotinas, "rotinas");
+    for (const r of rotinas) {
+      if (!texto(r.texto)) erro("Há uma rotina sem texto.");
+      const quando = [r.dias !== undefined && Array.isArray(r.dias) && r.dias.length > 0 && r.dias.every((n) => inteiro(n, 0, 6)),
+        r.vezesPorSemana !== undefined && inteiro(r.vezesPorSemana, 1, 7), r.cadaDias !== undefined && inteiro(r.cadaDias, 2, 60)];
+      const certa = idsMetas.has(r.metaId) && dataValida(r.inicio) && dataValida(r.fim) && r.inicio <= r.fim && diasEntre(r.inicio, r.fim) < 1100 &&
+        quando.filter(Boolean).length === 1 && ["dias", "vezesPorSemana", "cadaDias"].filter((k) => r[k] !== undefined).length === 1 &&
+        typeof r.pontos === "number" && isFinite(r.pontos) && r.pontos >= 0 && (r.minutos == null || positivo(r.minutos)) &&
+        hora(r.hora) && (r.horas === undefined || (objecto(r.horas) && Object.values(r.horas).every(hora))) && textos(r.textos) && textos(r.passos) &&
+        (r.versaoCurta == null || (objecto(r.versaoCurta) && texto(r.versaoCurta.texto)));
+      if (!certa) erro(`A rotina "${r.texto}" está errada.`);
+    }
+    ids(registosRotina, "registosRotina");
+    for (const x of registosRotina) if (!idsRotinas.has(x.rotinaId) || !dataValida(x.data) || typeof x.feito !== "boolean") erro("Há um registo de rotina errado.");
+    if (plano !== undefined && !objecto(plano)) erro("O plano está errado.");
+    if (retirar !== undefined && !(objecto(retirar) && ["metas", "itens"].every((k) => textos(retirar[k])))) erro("A lista do que sai está errada.");
+    if (d.modo !== undefined && d.modo !== "juntar") erro("O ficheiro pede uma importação que esta app não conhece.");
+    return Object.assign({}, d, { versao: VERSAO, rotinas, registosRotina });
   }
 
   return {
@@ -473,5 +696,6 @@
     mesVazio, copiarPorFazer, dadosParaExportar, precisaDeCopia,
     PONTOS_DA_SERIE, datasDaSerie, formatarPontos, calendario,
     limparTestes, validarDados,
+    contas, movimento, falhou, temDias, calha, idDoRegisto, horaDaRotina, vezesDaRotina, textoDaVez, rotinasDoDia, rotinasDoPeriodo, falhasPorRegistar, descreverVezes, mudarDias, juntarPlano,
   };
 });
