@@ -71,7 +71,7 @@ const Elementos = (function () {
     svg("svg", { viewBox: "0 0 24 24", class: "icone", "aria-hidden": "true" }, svg("path", { d: TRACOS[nome] }));
 
   // Cada meta fica sempre com a mesma cor, seja qual for a posição na lista.
-  const corDaMeta = (meta) => "cor-" + (meta.ordem >= 1 && meta.ordem <= 8 ? meta.ordem : 0);
+  const corDaMeta = (meta) => "cor-" + (meta.ordem >= 1 && meta.ordem <= 9 ? meta.ordem : 0);
 
   // O símbolo vem das palavras do nome; se nenhuma servir, vem da área.
   const PALAVRAS = [

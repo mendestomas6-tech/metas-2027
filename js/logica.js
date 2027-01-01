@@ -109,6 +109,9 @@
   }
 
   // Arredonda para baixo: 100% só aparece quando está mesmo tudo feito.
+  // O ano com uma casa decimal, para se ver a andar. Arredonda para baixo, como percentagem().
+  const umaCasa = (fraccao) => String(Math.floor(fraccao * 1000 + 1e-6) / 10).replace(".", ",");
+
   function percentagem(fraccao) {
     return Math.floor(fraccao * 100 + 1e-9);
   }
@@ -690,7 +693,7 @@
     FORMATO, VERSAO, AREAS, TIPOS, MESES,
     dataValida, hojeEmLuanda, somarDias, diasEntre, fimDaSemana, fimDoMes, ajustarPrazo,
     formatarData, descreverPrazo,
-    estaAtrasado, progressoMeta, progressoGlobal, percentagem, estadoMeta, ordenarItens, proximaAccao, ordenarMetas,
+    estaAtrasado, progressoMeta, progressoGlobal, percentagem, umaCasa, estadoMeta, ordenarItens, proximaAccao, ordenarMetas,
     evolucao, itensPorMes, diasActivos, minutosPorMeta, progressoPrevisto, previstoGlobal, tempoPorSemana,
     VISTAS, MESES_COMPLETOS, periodo, itensDoPeriodo, tempoDaSemana, minutosPlaneados, formatarMinutos, ultimaSessao, restaDaContagem, minutosContados, relogioDaContagem, diasComMovimento,
     mesVazio, copiarPorFazer, dadosParaExportar, precisaDeCopia,

@@ -9,6 +9,7 @@
   let vista = "dia";       // período escolhido no ecrã Hoje
   let dataVista = null;    // null = o período actual
   let feitasAbertas = false;
+  let feitasAntes = null; // quantas do dia estavam feitas da última vez, para a luz da paisagem
   let listaAberta = false;
   let rotinasAbertas = false;
   let metaDoTempo = null, minutosDoTempo = 30;
@@ -35,6 +36,7 @@
       await trabalho();
       dados = await BD.lerTudo();
       await registarFalhas();
+      await Gestos.livre();
       desenhar();
       acompanharContagem();
       if (dados.metas.length) protegerDados();
@@ -43,6 +45,7 @@
     } catch (e) {
       console.error(e);
       avisar("Não foi possível guardar. Tenta outra vez.");
+      document.querySelectorAll(".a-sair").forEach((li) => li.classList.remove("a-sair"));
       return false;
     }
   }
@@ -1030,30 +1033,30 @@
       falta > 0 && el("p", { classe: "nota modo-teste" },
         `Modo de teste. A contagem começa a ${L.formatarData(dados.definicoes.inicio)}, ${falta === 1 ? "amanhã" : `daqui a ${falta} dias`}.`),
       el("div", { classe: "widget lista-metas" }, L.ordenarMetas(dados.metas, dados.itens, diaActivo()).map((m) => cartaoMeta(m, h))),
-      el("button", { type: "button", classe: "acrescentar", onclick: () => editarMeta(null) }, icone("mais"), "Nova meta"),
-      el("section", { classe: "widget espera" },
-        el("h2", {}, "Em espera"),
-        el("p", { classe: "nota" }, "Não conta para o progresso."),
-        el("ul", { classe: "linhas" }, porOrdem(dados.emEspera).map((e) =>
-          el("li", {}, el("button", { type: "button", classe: "linha-botao", onclick: () => editarEspera(e) },
-            el("span", {}, e.nome, e.nota && el("small", {}, e.nota)), icone("editar"))))),
-        el("button", { type: "button", classe: "acrescentar", onclick: () => editarEspera(null) }, icone("mais"), "Acrescentar")),
+      el("section", { classe: "widget opcoes fim-das-metas" },
+        opcao("mais", 1, "Nova meta", null, { accao: () => editarMeta(null) }),
+        opcao("relogio", 0, "Em espera", null, { valor: String(dados.emEspera.length), accao: verEspera })),
     ];
   }
 
+  function verEspera() {
+    abrirJanela(
+      el("div", { classe: "botoes barra-folha" },
+        el("button", { type: "button", classe: "redondo cinza", "aria-label": "Fechar", onclick: fecharJanela }, icone("fechar")),
+        el("h2", { id: "janela-titulo" }, "Em espera"),
+        el("button", { type: "button", onclick: () => editarEspera(null) }, "Juntar")),
+      el("p", { classe: "nota" }, "Não conta para o progresso."),
+      el("ul", { classe: "linhas" }, porOrdem(dados.emEspera).map((e) => el("li", {}, el("button", { type: "button", classe: "linha-botao", onclick: () => editarEspera(e) }, el("span", {}, e.nome, e.nota && el("small", {}, e.nota)))))));
+  }
+
   function resumoDoAno(h) {
-    const p = L.percentagem(L.progressoGlobal(dados.metas, L.contas(dados)));
+    const p = L.progressoGlobal(dados.metas, L.contas(dados));
     const marcos = dados.itens.filter((i) => i.tipo === "marco");
-    const prox = L.proximaAccao(dados.itens.filter((i) => i.prazo >= h));
     const atrasados = dados.itens.filter((i) => L.estaAtrasado(i, h)).length;
-    const numero = (valor, nome) => el("div", {}, el("strong", {}, valor), el("span", {}, nome));
-    return el("section", { classe: "widget resumo" },
-      el("div", { classe: "resumo-topo" }, el("span", {}, "O meu ano"), el("strong", {}, p + "%")),
-      barra(p / 100, "Progresso global"),
-      el("div", { classe: "numeros" },
-        numero(`${marcos.filter((i) => i.feito).length} de ${marcos.length}`, "marcos feitos"),
-        numero(String(atrasados), atrasados === 1 ? "atrasado" : "atrasados"),
-        numero(prox ? prazoCurto(prox.prazo, h) : "Nenhum", "próximo prazo")));
+    return el("section", { classe: "widget resumo curto" },
+      el("div", { classe: "resumo-topo" }, el("span", {}, "O meu ano"), el("strong", {}, L.umaCasa(p) + "%")),
+      barra(p, "Progresso global"),
+      el("p", {}, `${marcos.filter((i) => i.feito).length} de ${marcos.length} marcos` + (atrasados ? `, ${atrasados} em atraso` : "")));
   }
 
   // Um prazo perto diz-se em dias; um prazo longe diz-se pela data.
@@ -1074,17 +1077,28 @@
         el("p", {}, prox ? prox.texto : rotinas.length ? rotinas[0].texto : itens.length ? "Tudo feito." : "Ainda sem marcos."),
         // Só se assinala o que foge ao normal: atrasada ou concluída.
         estado === "Concluída" ? etiquetaEstado(estado)
-          : prox && el("small", { classe: L.estaAtrasado(prox, h) ? "atraso" : "" }, prazoCurto(prox.prazo, h))),
+          : prox && L.diasEntre(h, prox.prazo) <= 7 && el("small", { classe: L.estaAtrasado(prox, h) ? "atraso" : "" }, prazoCurto(prox.prazo, h))),
       icone("voltar"));
   }
 
   const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  // Um ponto vai do sítio tocado até ao anel do dia.
+  function voarParaOAnel(id) {
+    const de = $(id), ate = document.querySelector(".w-aneis .aneis");
+    if (!de || !ate || Gestos.calmo.matches) return;
+    const a = de.getBoundingClientRect(), b = ate.getBoundingClientRect(), ponto = el("i", { classe: "ponto-feito" });
+    document.body.append(ponto);
+    const em = (r, t) => `translate(${Math.max(20, Math.min(innerWidth - 20, r.left + r.width / 2)) - 7}px, ${r.top + r.height / 2 - 7}px) scale(${t})`;
+    ponto.animate([{ transform: em(a, 1.2) }, { transform: em(b, .7) }], { duration: 460, easing: "cubic-bezier(.5,0,.2,1)" }).finished.finally(() => ponto.remove());
+  }
+
   async function marcar(i, feito) {
     const noHoje = $("ecra").dataset.dia;
     const antes = L.percentagem(L.progressoMeta(contasDe(i.metaId)));
     const linha = $("item-" + i.id);
-    if (linha) linha.closest("li").classList.toggle("a-sair", feito);
+    if (noHoje && feito) voarParaOAnel("item-" + i.id);
+    if (linha && linha.closest("li")) linha.closest("li").classList.toggle("a-sair", feito);
     // Fica logo guardado; o ecrã só se refaz depois de a linha sair.
     const ok = await gravar(async () => {
       await BD.guardar("itens", Object.assign({}, i, { feito, feitoEm: feito ? diaActivo() : null }));
@@ -1094,15 +1108,18 @@
     const meta = dados.metas.find((m) => m.id === i.metaId);
     const depois = L.percentagem(L.progressoMeta(contasDe(i.metaId)));
     if (depois === 100 && antes < 100) { celebrar(); avisar(`${meta.nome}: concluída`); }
-    else if (noHoje && diaFechado()) { celebrar(); avisar("Dia fechado"); }
-    else if (depois > antes) avisar(`${antes}% → ${depois}%`);
+    else if (noHoje) {
+      const fechou = diaFechado();
+      if (fechou) celebrar();
+      avisar(fechou ? "Dia fechado" : depois > antes ? `${antes}% → ${depois}%` : "Feito", ["Anular", () => marcar(dados.itens.find((x) => x.id === i.id), false)]);
+    } else if (depois > antes) avisar(`${antes}% → ${depois}%`);
     return ok;
   }
 
   function diaFechado() {
     const h = diaActivo();
     const r = L.itensDoPeriodo(dados.itens, h, h, h), { certas } = L.rotinasDoDia(dados, h);
-    return r.total + certas.length > 0 && !r.acumuladas.length && !r.porFazer.length && certas.every((v) => v.feito);
+    return r.feitas.length + certas.length > 0 && !r.porFazer.length && certas.every((v) => v.feito);
   }
 
   // Um brilho breve no bloco dos anéis.
@@ -1152,17 +1169,97 @@
     const base = dataVista || h;
     return [
       cabecalho("Hoje", "hoje", { porCima: L.periodo("dia", h).titulo }),
-      L.precisaDeCopia(dados.ultimaCopia, hoje()) && el("a", { href: "#/definicoes", classe: "faixa-copia" }, icone("exportar"), "Fazer cópia dos dados"),
-      faixaDaSemana(h, base),
-      el("div", { classe: "widgets" },
-        widgetAneis(h), widgetLista(h, base), widgetPrazo(h), widgetTempo(h), widgetMetas()),
+      L.precisaDeCopia(dados.ultimaCopia, hoje()) && el("a", { href: "#/dados", classe: "faixa-copia" }, icone("exportar"), "Fazer cópia dos dados"),
+      (diasAbertos || base !== h || vista !== "dia") && el("div", { classe: "outros-dias" }, faixaDaSemana(h, base), vista === "dia" && menuDosPeriodos("Semana, mês ou ano")),
+      vista === "dia" ? diaNumaLista(h, base) : widgetLista(h, base),
+    ];
+  }
+
+  let diasAbertos = false; // a semana e os outros períodos só aparecem ao tocar em "Hoje"
+  const NOMES_PERIODOS = { dia: "Dia", semana: "Semana", mes: "Mês", trimestre: "Trimestre", semestre: "Semestre", ano: "Ano" };
+  function menuDosPeriodos(titulo) {
+    const periodos = el("select", { "aria-label": "Período", onchange: () => transitar(() => { vista = periodos.value; dataVista = null; listaAberta = feitasAbertas = rotinasAbertas = false; }) },
+      Object.entries(NOMES_PERIODOS).map(([k, nome]) => el("option", { value: k }, nome)));
+    periodos.value = vista;
+    return el("label", { classe: "escolher-periodo" }, el("h2", {}, titulo), icone("voltar"), periodos);
+  }
+
+  function amanha(h) {
+    const d = L.somarDias(h, 1), { certas } = L.rotinasDoDia(dados, d), i = L.itensDoPeriodo(dados.itens, d, d, h).porFazer[0];
+    const x = certas.find((v) => v.rotina.bloco) || certas[0], texto = i ? i.texto : x && x.rotina.texto;
+    return texto && el("small", {}, `Amanhã: ${texto}`);
+  }
+
+  // O que vai para o cartão. À hora do bloco, o bloco; fora dela, as tarefas da meta principal do trimestre, depois as outras, depois as rotinas.
+  function emDestaque(linhas, dia) {
+    const agora = new Date(), minuto = agora.getHours() * 60 + agora.getMinutes();
+    // De 30 minutos antes da hora até 2 horas depois de acabar.
+    const falta = (v) => Number(v.hora.slice(0, 2)) * 60 + Number(v.hora.slice(3)) - minuto;
+    const daHora = (x) => x.v && x.v.rotina.bloco && x.v.hora && falta(x.v) <= 30 && falta(x.v) + (x.v.rotina.minutos || 0) + 120 >= 0;
+    const trimestre = ((dados.plano || {}).trimestres || []).find((x) => x.n === Math.ceil(Number(dia.slice(5, 7)) / 3));
+    const primeiro = (...testes) => testes.map((teste) => linhas.findIndex(teste)).find((n) => n >= 0) ?? -1;
+    return primeiro(daHora, (x) => x.i && trimestre && x.i.metaId === trimestre.principal, (x) => x.i, () => true);
+  }
+
+  // O dia numa só lista: um cartão com o que fazer agora e, por baixo, tarefas e rotinas juntas, por ordem.
+  function diaNumaLista(h, base) {
+    const p = L.periodo("dia", base), { inicio, fim } = dados.definicoes;
+    const r = L.itensDoPeriodo(dados.itens, base, base, h), { certas, livres } = L.rotinasDoDia(dados, base);
+    const actual = base === h, conta = contaDoDia(base, h);
+    // A névoa da paisagem levanta à medida que o dia se cumpre.
+    if (paisagem && actual) {
+      paisagem.progresso(conta.total ? conta.feitas / conta.total : null, feitasAntes !== null && conta.feitas > feitasAntes);
+      feitasAntes = conta.feitas;
+    }
+    const linhas = [
+      ...r.acumuladas.map((i) => ({ i, ordem: "0" + i.prazo })),
+      ...certas.filter((v) => !v.feito && v.hora).map((v) => ({ v, ordem: "2" + v.hora })),
+      ...r.porFazer.map((i) => ({ i, ordem: "1" })),
+      ...certas.filter((v) => !v.feito && !v.hora).map((v) => ({ v, ordem: "3" })),
+    ].sort((a, b) => (a.ordem < b.ordem ? -1 : a.ordem > b.ordem ? 1 : 0));
+    // Com o dia de hoje feito, não se pede mais nada: o que vem de outros dias fica na linha de baixo.
+    const fechado = actual && diaFechado();
+    const n = !actual || dados.contagem || fechado ? -1 : emDestaque(linhas, base);
+    const agora = n >= 0 ? linhas.splice(n, 1)[0] : null;
+    const desenhada = (x) => {
+      const li = x.i ? tarefa(x.i, h) : linhaRotina(x.v, h), caixa = li.querySelector("input");
+      if (caixa.checked || caixa.disabled) return li;
+      // Deslizar para a direita é um atalho do círculo: faz o mesmo que tocar nele.
+      const gesto = Gestos.deslizar(li, {
+        aoMudar: (px, pronto) => { li.style.transform = px ? `translateX(${px}px)` : ""; li.classList.toggle("a-deslizar", px !== 0); li.classList.toggle("pronto", pronto); if (!px) relerSeFaltar(); },
+        aoConcluir: (px, v) => { caixa.click(); gesto.ir(x.v && x.v.vezes ? 0 : li.offsetWidth + 60, v); setTimeout(() => { if (li.isConnected) gesto.ir(0, 0); }, 1500); /* não gravou */ } });
+      return li;
+    };
+    const deOutrosDias = actual ? linhas.filter((x) => x.i && x.i.prazo < h) : [], doDia = linhas.filter((x) => !deOutrosDias.includes(x));
+    const MAXIMO = 3, visiveis = listaAberta ? doDia : doDia.slice(0, MAXIMO);
+    const feitas = [...r.feitas.map((i) => ({ i })), ...certas.filter((v) => v.feito).map((v) => ({ v }))];
+    const guardadas = doDia.length - Math.min(MAXIMO, doDia.length) + deOutrosDias.length + livres.length + feitas.length;
+    const passar = (nome, d, parado, classe) => el("button", { type: "button", classe: "seta " + classe, "aria-label": nome, disabled: parado,
+      onclick: () => transitar(() => { dataVista = d === h ? null : d; listaAberta = feitasAbertas = rotinasAbertas = false; }) }, icone("voltar"));
+    const verTudo = (classe) => guardadas > 0 && el("button", { type: "button", classe, "aria-expanded": String(listaAberta), onclick: () => transitar(() => { listaAberta = !listaAberta; }) }, listaAberta ? "Ver menos" : "Ver tudo");
+    return [
+      actual && widgetAneis(h),
+      agora && el("section", { classe: "widget w-agora" }, agora.i ? cartaoAgora(agora.i, h) : cartaoBloco(agora.v)),
+      bloco("w-lista", {},
+        el("div", { classe: "lista-topo" },
+          el("button", { type: "button", classe: "escolher-periodo", "aria-expanded": String(diasAbertos || !actual), onclick: () => transitar(() => { diasAbertos = actual && !diasAbertos; dataVista = null; listaAberta = false; }) },
+            el("h2", {}, actual ? "Hoje" : p.titulo.split(",")[0].replace("-feira", "") + " " + Number(base.slice(8))), icone("voltar")),
+          actual ? [deOutrosDias.length > 0 && el("small", { classe: "outros" }, `${deOutrosDias.length} de outros dias`), verTudo("ver-tudo")]
+            : el("span", { classe: "setas" }, passar("Dia anterior", L.somarDias(base, -1), base <= inicio, ""), passar("Dia seguinte", L.somarDias(base, 1), base >= fim, "virado"))),
+        visiveis.length > 0 && el("ul", { classe: "tarefas" }, visiveis.map(desenhada)),
+        !agora && !doDia.length && !dados.contagem && el("div", { classe: "limpo" }, el("i", { classe: feitas.length ? "cheio" : "" }, icone(feitas.length ? "certo" : "estrela")), el("span", {}, el("strong", {}, feitas.length ? "Dia fechado" : "Dia livre"), actual && amanha(h))),
+        listaAberta && deOutrosDias.length > 0 && [titulinho("De outros dias"), el("ul", { classe: "tarefas" }, deOutrosDias.map(desenhada))],
+        listaAberta && livres.length > 0 && [titulinho("Esta semana, no dia que der"), el("ul", { classe: "tarefas" }, livres.map((v) => linhaRotina(v, h)))],
+        listaAberta && feitas.length > 0 && [titulinho("Feitas"), el("ul", { classe: "tarefas" }, feitas.map(desenhada))],
+        !actual && verTudo("mais-linhas")),
     ];
   }
 
   // Tarefas e rotinas do dia, juntas.
   function contaDoDia(d, h) {
     const r = L.itensDoPeriodo(dados.itens, d, d, h), { certas } = L.rotinasDoDia(dados, d);
-    return { feitas: r.feitas.length + certas.filter((v) => v.feito).length, total: r.total + certas.length };
+    // O que vem de outros dias não entra na conta de hoje: senão o anel nunca fechava.
+    return { feitas: r.feitas.length + certas.filter((v) => v.feito).length, total: r.total - (d === h ? r.acumuladas.length : 0) + certas.length };
   }
 
   // Os sete dias, cada um com o seu anel. Tocar num dia mostra o que ele tem.
@@ -1188,14 +1285,14 @@
     const dia = contaDoDia(h, h);
     const tempo = L.tempoDaSemana(dados.tempos, h).total, limite = dados.definicoes.limiteSemanal;
     const linha = (cor, nome, valor, resto) => el("div", { classe: "medida " + cor }, el("span", {}, nome), el("strong", {}, valor, resto && el("small", { classe: resto === "%" ? null : "resto" }, resto)));
-    return bloco("w-aneis", { href: "#/graficos", "aria-label": "Resumo. Abrir gráficos" },
+    return el("section", { classe: "widget w-aneis", "aria-label": "Ano, dia e tempo da semana" },
       aneis([
         { chave: "ano", fraccao: ano, cor: "var(--w-azul)" },
         { chave: "dia", fraccao: dia.total ? dia.feitas / dia.total : 0, cor: "var(--w-verde)" },
         { chave: "tempo", fraccao: tempo / limite, cor: "var(--w-coral)" },
       ], { tamanho: 152, grossura: 14, intervalo: 5, nome: "Ano, dia e tempo da semana" }),
       el("div", { classe: "medidas" },
-        linha("azul", "Ano", String(L.percentagem(ano)), "%"),
+        linha("azul", "Ano", L.umaCasa(ano), "%"),
         linha("verde", "Dia", String(dia.feitas), "de " + dia.total),
         linha(tempo > limite ? "passou" : "coral", tempo > limite ? "Acima do limite" : "Tempo", L.formatarMinutos(tempo).replace(" min", ""), (tempo < 60 ? "min " : "") + "de " + L.formatarMinutos(limite))));
   }
@@ -1318,13 +1415,19 @@
     const r = v.rotina, id = L.idDoRegisto(r, v.data), noHoje = $("ecra").dataset.dia;
     const antes = L.percentagem(L.progressoMeta(contasDe(r.metaId)));
     const contados = dados.tempos.filter((t) => t.rotinaId === r.id && t.data === v.data).reduce((s, t) => s + t.minutos, 0);
+    if (noHoje && feito) { voarParaOAnel("item-" + id); const li = $("item-" + id) && $("item-" + id).closest("li"); if (li && !v.vezes) li.classList.add("a-sair"); }
     const tempo = feito && r.contaNoLimite && r.minutos > contados
       ? { id: id + "-tempo", metaId: r.metaId, data: v.data, minutos: r.minutos - contados, registadoEm: Date.now(), rotinaId: r.id } : null;
-    const ok = await gravar(() => BD.marcarRotina({ id, rotinaId: r.id, data: v.data, feito, quando: Date.now() }, tempo, feito ? null : id + "-tempo"));
+    const ok = await gravar(async () => {
+      await BD.marcarRotina({ id, rotinaId: r.id, data: v.data, feito, quando: Date.now() }, tempo, feito ? null : id + "-tempo");
+      if (noHoje && feito) await espera(480); // já está guardado; só falta a linha sair
+    });
     if (!ok || !feito) return ok;
+    const anular = noHoje && ["Anular", () => marcarRotina(v, false)];
     const depois = L.percentagem(L.progressoMeta(contasDe(r.metaId)));
-    if (noHoje && v.data === diaActivo() && !v.vezes && diaFechado()) { celebrar(); avisar("Dia fechado"); }
-    else if (tempo) avisar(`+ ${L.formatarMinutos(tempo.minutos)}`);
+    if (noHoje && v.data === diaActivo() && !v.vezes && diaFechado()) { celebrar(); avisar("Dia fechado", anular); }
+    else if (tempo) avisar(`Feito, + ${L.formatarMinutos(tempo.minutos)}`, anular);
+    else if (noHoje) avisar("Feito", anular);
     else if (depois > antes) avisar(`${antes}% → ${depois}%`);
     return ok;
   }
@@ -1336,13 +1439,23 @@
       if (await marcarRotina(v, true)) avisar("Feito.", ["Anular", () => marcarRotina(v, false)]);
     } }, icone("certo"), "Já fiz"));
 
+  // Um bloco com minutos começa logo, com o passo que ficou escrito no fim da última sessão.
   function cartaoBloco(v) {
-    const r = v.rotina, meta = dados.metas.find((m) => m.id === r.metaId);
+    const r = v.rotina, meta = dados.metas.find((m) => m.id === r.metaId), passo = r.bloco && (L.ultimaSessao(dados.tempos, r.metaId) || {}).proximo;
+    return cartaoDestaque(meta, { texto: r.texto, nota: [v.hora || "Hoje", r.minutos && L.formatarMinutos(r.minutos)].filter(Boolean).join(", "), passo, id: "item-" + L.idDoRegisto(r, v.data),
+      abrir: () => abrirRotina(v), marcar: (sim) => marcarRotina(v, sim),
+      comecar: r.bloco && (() => (r.minutos ? comecarContagem(r.metaId, r.minutos, passo || "", { rotinaId: r.id, data: v.data }) : abrirTempo(v))), minutos: r.minutos });
+  }
+
+  // O que fazer agora: o círculo marca, o texto abre e há um só botão.
+  function cartaoDestaque(meta, { texto, nota, atraso, passo, id, abrir, marcar, comecar, minutos }) {
+    const caixa = el("input", { type: "checkbox", id, "aria-label": `Concluir: ${texto}, ${meta.nome}`, onchange: async () => { if (!await marcar(caixa.checked)) caixa.checked = false; } });
     return el("div", { classe: "a-seguir " + corDaMeta(meta) },
-      el("button", { type: "button", classe: "agora-texto", "aria-label": `Abrir: ${r.texto}`, onclick: () => abrirRotina(v) },
-        el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta))),
-        el("span", {}, el("small", {}, [v.hora ? `Hoje, ${v.hora}` : "Hoje", r.minutos && L.formatarMinutos(r.minutos)].filter(Boolean).join(", ")), r.texto)),
-      accoesDaRotina(v));
+      el("div", { classe: "agora-linha" }, el("label", { for: id }, caixa),
+        el("button", { type: "button", classe: "agora-texto", "aria-label": `Abrir: ${texto}`, onclick: abrir },
+          el("span", {}, el("small", { classe: atraso ? "atraso" : "" }, nota), texto, passo && el("small", { classe: "passo" }, `Começa por: ${passo}`)),
+          el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta))))),
+      comecar && el("button", { type: "button", classe: "principal", onclick: comecar }, icone("comecar"), minutos ? `Começar ${L.formatarMinutos(minutos)}` : "Começar"));
   }
 
   function abrirRotina(v) {
@@ -1446,18 +1559,15 @@
         el("button", { type: "button", onclick: fecharJanela }, "Cancelar")));
   }
 
-  // O que fazer já: uma tarefa, dois botões.
+  const comecarTarefa = (meta, i) => { if (!dados.contagem) metaDoTempo = meta.id; abrirTempo(null, { nome: i.texto }); };
   function cartaoAgora(i, h) {
     const meta = dados.metas.find((m) => m.id === i.metaId), atraso = L.estaAtrasado(i, h);
-    return el("div", { classe: "a-seguir " + corDaMeta(meta) },
-      el("button", { type: "button", classe: "agora-texto", "aria-label": `Abrir: ${i.texto}`, onclick: () => abrirTarefa(meta, i) },
-        el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta))),
-        el("span", {}, el("small", { classe: atraso ? "atraso" : "" }, atraso ? `Agora, ${L.descreverPrazo(i.prazo, h)}` : "Agora"), i.texto)),
-      accoesDaTarefa(meta, i));
+    return cartaoDestaque(meta, { texto: i.texto, atraso, nota: atraso ? L.descreverPrazo(i.prazo, h) : "Hoje", id: "item-" + i.id,
+      abrir: () => abrirTarefa(meta, i), marcar: (sim) => marcar(i, sim), comecar: () => comecarTarefa(meta, i) });
   }
 
   const accoesDaTarefa = (meta, i) => el("div", {},
-    el("button", { type: "button", classe: "principal", onclick: () => { if (!dados.contagem) metaDoTempo = meta.id; abrirTempo(); } }, icone("comecar"), "Começar"),
+    el("button", { type: "button", classe: "principal", onclick: () => { if (!dados.contagem) metaDoTempo = meta.id; abrirTempo(null, { nome: i.texto }); } }, icone("comecar"), "Começar"),
     el("button", { type: "button", onclick: async () => {
       if ($("janela").open) fecharJanela();
       if (await marcar(i, true)) avisar("Feito.", ["Anular", () => marcar(dados.itens.find((x) => x.id === i.id), false)]);
@@ -1494,50 +1604,12 @@
         el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta)))));
   }
 
-  function widgetPrazo(h) {
-    const i = L.ordenarItens(dados.itens.filter((x) => x.tipo === "marco" && !x.feito && x.prazo >= h))[0];
-    if (!i) return bloco("w-prazo", {}, el("strong", { classe: "enorme" }, icone("certo")), el("p", {}, "Sem marcos à vista"));
-    const meta = dados.metas.find((m) => m.id === i.metaId);
-    const dias = L.diasEntre(h, i.prazo);
-    return bloco("w-prazo", { onclick: () => abrirTarefa(meta, i), "aria-label": `Próximo marco: ${i.texto}, ${L.descreverPrazo(i.prazo, h)}` },
-      el("div", { classe: "w-topo" }, el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta))), el("span", {}, L.formatarData(i.prazo))),
-      el("div", { classe: "enorme" }, dias === 0 ? "Hoje" : String(dias), dias > 0 && el("small", {}, dias === 1 ? "dia" : "dias")),
-      el("p", {}, i.texto));
-  }
-
-  function widgetTempo(h) {
-    const { de } = L.periodo("semana", h);
-    const t = L.tempoDaSemana(dados.tempos, h);
-    const dias = Array.from({ length: 7 }, (_, n) => {
-      const d = L.somarDias(de, n);
-      return { d, m: t.lista.filter((x) => x.data === d).reduce((s, x) => s + x.minutos, 0) };
-    });
-    const maximo = Math.max(60, ...dias.map((x) => x.m));
-    return bloco("w-tempo", { onclick: () => abrirTempo(), "aria-label": `Tempo desta semana: ${L.formatarMinutos(t.total)}. Começar a contar` },
-      el("div", { classe: "w-topo" }, el("i", { classe: "simbolo" }, icone("relogio")), el("i", { classe: "mais-pequeno" }, icone("mais"))),
-      el("strong", { classe: "grande" }, L.formatarMinutos(t.total)),
-      el("div", { classe: "colunas" }, dias.map(({ d, m }, n) => {
-        const c = el("b");
-        c.style.height = m / maximo * 100 + "%";
-        return el("div", { classe: (d === h ? "agora" : "") + (m ? " com" : "") }, el("span", {}, c), el("small", {}, "STQQSSD"[n]));
-      })));
-  }
-
-  function widgetMetas() {
-    return el("section", { classe: "widget w-metas", "aria-label": "Metas" }, porOrdem(dados.metas).map((m) => {
-      const p = L.progressoMeta(contasDe(m.id));
-      return el("a", { href: "#/metas/" + encodeURIComponent(m.id), classe: corDaMeta(m), "aria-label": `${m.nome}: ${L.percentagem(p)}%` },
-        el("i", {}, aneis([{ chave: "meta" + m.id, fraccao: p, cor: "var(--cor)" }], { tamanho: 56, grossura: 4, nome: "" }), icone(simboloDaMeta(m))),
-        el("strong", {}, L.percentagem(p) + "%"));
-    }));
-  }
-
   // Tira dos nomes o que está entre parênteses.
   const nomeCurto = (meta) => meta.nome.replace(/\s*\(.+\)$/, "");
 
   // Folha que sobe de baixo: escolher a meta, escolher o tempo e começar.
   // Com um bloco do plano, a meta e os minutos já vêm escolhidos.
-  function abrirTempo(v) {
+  function abrirTempo(v, certa) {
     const rotina = v && v.rotina;
     if (dados.contagem) { abrirContagem(); return; }
     const h = diaActivo();
@@ -1586,13 +1658,13 @@
       el("button", { type: "button", value: String(m), onclick: () => escolherTempo(m), "aria-label": `${m} minutos` }, el("strong", {}, String(m)), el("small", {}, "min"))));
     escolherTempo(minutos);
     abrirJanela(
-      el("div", { classe: "folha-topo" }, el("div", {}, el("h2", { id: "janela-titulo" }, rotina ? rotina.texto : "Tempo"),
+      el("div", { classe: "folha-topo" }, el("div", {}, el("h2", { id: "janela-titulo" }, rotina ? rotina.texto : certa ? certa.nome : "Tempo"),
         el("p", { classe: "nota" }, `${L.formatarMinutos(t.total)}${planeado > 0 ? ` de ${L.formatarMinutos(planeado)}` : ""} esta semana`)),
         el("button", { type: "button", classe: "redondo cinza", "aria-label": "Fechar", onclick: fecharJanela }, icone("fechar"))),
-      !rotina && escolhas,
+      !rotina && !certa && escolhas,
       el("div", { classe: "comecar" }, tempos, resultado, el("button", { type: "button", classe: "principal", onclick: () => comecarContagem(metaDoTempo, minutos, resultado.value.trim(), rotina && { rotinaId: rotina.id, data: v.data }) }, icone("comecar"), "Começar")),
       jaFeito,
-      !rotina && ultimo && el("div", { classe: "ultimo" }, el("span", {}, `Último: ${L.formatarMinutos(ultimo.minutos)}, ${nomeCurto(dados.metas.find((m) => m.id === ultimo.metaId))}`),
+      !rotina && !certa && ultimo && el("div", { classe: "ultimo" }, el("span", {}, `Último: ${L.formatarMinutos(ultimo.minutos)}, ${nomeCurto(dados.metas.find((m) => m.id === ultimo.metaId))}`),
         el("button", { type: "button", "aria-label": "Apagar o último registo", onclick: () => confirmar("Apagar o último registo?",
         `${L.formatarMinutos(ultimo.minutos)} em "${dados.metas.find((m) => m.id === ultimo.metaId).nome}".`, "Apagar",
         () => gravar(() => BD.apagar("tempos", ultimo.id), "Apagado")) }, "Apagar")));
@@ -1639,7 +1711,10 @@
       el("div", { classe: "contagem " + corDaMeta(meta) },
         svg("svg", { viewBox: "0 0 240 240", "aria-hidden": "true" }, circulo("calha"), arco),
         el("div", { role: "timer" }, icone(simboloDaMeta(meta)), numeros, estado)),
-      c.resultado && el("p", { classe: "resultado" }, el("small", {}, "No fim fica feito"), c.resultado),
+      c.resultado ? el("p", { classe: "resultado" }, el("small", {}, "No fim fica feito"), c.resultado)
+        : el("input", { type: "text", id: "resultado", maxlength: 140, autocomplete: "off", enterkeyhint: "done", placeholder: "No fim fica feito…", "aria-label": "No fim fica feito (opcional)",
+          onkeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); ev.target.blur(); } },
+          onchange: (ev) => { if (dados.contagem) mudarContagem(Object.assign({}, dados.contagem, { resultado: ev.target.value.trim() })); } }),
       el("div", { classe: "botoes" }, el("button", { type: "button", onclick: terminarContagem }, "Terminar"), pausar),
       el("p", { classe: "nota nota-contagem" }, "Se saíres da app, a contagem continua."));
     mostrador = { arco, volta, numeros };
@@ -1789,29 +1864,39 @@
   $("contagem").addEventListener("click", () => abrirContagem());
   document.addEventListener("visibilitychange", () => { if (dados) acompanharContagem(); });
 
+  function escolherNovo(m) {
+    abrirJanela(
+      el("h2", { id: "janela-titulo" }, "Acrescentar"),
+      el("div", { classe: "opcoes formatos" },
+        opcao("hoje", 1, "Tarefa", "Uma coisa a fazer, num dia", { accao: () => editarItem(m, null, "diaria") }),
+        opcao("metas", 2, "Marco", "Um passo grande até à meta", { accao: () => editarItem(m, null, "marco") }),
+        opcao("limpar", 3, "Rotina", "Repete-se todas as semanas", { accao: () => editarRotina(null, m) })),
+      el("div", { classe: "botoes" }, el("button", { type: "button", onclick: fecharJanela }, "Cancelar")));
+  }
+
   function ecraMeta(id) {
     const m = dados.metas.find((x) => x.id === id);
     if (!m) { location.replace("#/metas"); return []; }
     const h = diaActivo();
     const itens = L.ordenarItens(itensDe(id));
     const p = L.progressoMeta(contasDe(id));
-    const bloco = (titulo, lista, vazio, botao, tipo) => el("section", { classe: "widget" },
-      el("h2", {}, titulo),
-      lista.length ? listaItens(tipo + id, lista, h) : el("p", { classe: "nota" }, vazio),
-      el("button", { type: "button", classe: "acrescentar", onclick: () => editarItem(m, null, tipo) }, icone("mais"), botao));
+    const porFazer = itens.filter((i) => !i.feito), feitos = itens.filter((i) => i.feito), chave = "passos" + id, tudo = listasCompletas.has(chave), MAXIMO = 3;
+    const rotinas = rotinasDe(id);
     return [
       cabecalho("Meta", "metas", { voltar: "#/metas" }),
       el("article", { classe: "widget detalhe " + corDaMeta(m) },
         el("div", { classe: "faixa" }, el("i", { classe: "simbolo" }, icone(simboloDaMeta(m))), el("h2", {}, m.nome),
           el("button", { type: "button", classe: "botao-icone", "aria-label": "Editar meta", onclick: () => editarMeta(m) }, icone("editar"))),
         el("div", { classe: "corpo" },
-          el("div", { classe: "linha" }, etiquetaEstado(estadoDe(m)), el("span", { classe: "nota" }, `Prazo: ${L.formatarData(m.prazo)}`)),
           el("div", { classe: "linha progresso" }, barra(p, "Progresso de " + m.nome), el("strong", {}, L.percentagem(p) + "%")),
-          el("p", { classe: "nota" }, `${L.AREAS[m.area]}. Vale ${Math.round(m.peso / dados.metas.reduce((s, x) => s + x.peso, 0) * 100)}% do teu ano.`))),
-      bloco("Marcos", itens.filter((i) => i.tipo === "marco"), "Ainda sem marcos.", "Novo marco", "marco"),
-      el("section", { classe: "widget" }, el("h2", {}, "Rotinas"), listaRotinas(id, h),
-        el("button", { type: "button", classe: "acrescentar", onclick: () => editarRotina(null, m) }, icone("mais"), "Nova rotina")),
-      bloco("Actividades", itens.filter((i) => i.tipo !== "marco"), "Ainda sem actividades.", "Nova actividade", "diaria"),
+          el("p", { classe: "nota" }, `Até ${L.formatarData(m.prazo)}. ${estadoDe(m) === "Em curso" ? "" : estadoDe(m) + ". "}Vale ${Math.round(m.peso / dados.metas.reduce((s, x) => s + x.peso, 0) * 100)}% do teu ano.`),
+          !dados.contagem && estadoDe(m) !== "Concluída" && el("button", { type: "button", classe: "principal largo", onclick: () => { metaDoTempo = m.id; abrirTempo(null, { nome: m.nome }); } }, icone("comecar"), "Começar"))),
+      el("section", { classe: "widget" }, el("h2", {}, "Próximos passos"),
+        porFazer.length ? el("ul", { classe: "linhas" }, (tudo ? porFazer : porFazer.slice(0, MAXIMO)).map((i) => linhaItem(i, h))) : el("p", { classe: "nota" }, itens.length ? "Tudo feito." : "Ainda sem passos."),
+        tudo && feitos.length > 0 && el("ul", { classe: "linhas" }, feitos.map((i) => linhaItem(i, h))),
+        (porFazer.length > MAXIMO || feitos.length > 0) && el("button", { type: "button", classe: "acrescentar", "aria-expanded": String(tudo), onclick: () => { if (!listasCompletas.delete(chave)) listasCompletas.add(chave); desenhar(); } }, tudo ? "Ver menos" : `Ver todos (${itens.length})`)),
+      rotinas.length > 0 && el("section", { classe: "widget" }, el("h2", {}, "Rotinas"), listaRotinas(id, h)),
+      el("section", { classe: "widget opcoes" }, opcao("mais", m.ordem <= 8 ? m.ordem : 0, "Acrescentar", "Tarefa, marco ou rotina", { accao: () => escolherNovo(m) })),
     ];
   }
 
@@ -1873,7 +1958,7 @@
       return campo(rotulo, t);
     };
     return [
-      cabecalho("Mês", "mes"),
+      cabecalho("Mês", "mes", { voltar: "#/balanco" }),
       el("section", { classe: "periodo" }, el("div", { classe: "linha" },
         el("button", { type: "button", classe: "botao-icone", "aria-label": "Mês anterior", disabled: primeiro <= inicio,
           onclick: () => ir(L.somarDias(primeiro, -1).slice(0, 7)) }, icone("voltar")),
@@ -1891,20 +1976,31 @@
     ];
   }
 
-  function ecraGraficos() {
-    const largura = Math.min(document.documentElement.clientWidth, 720) - 68;
+  function ecraBalanco() {
+    if (!(dados.definicoes && dados.metas.length)) return [cabecalho("Balanço", "graficos"), el("section", { classe: "vazio" }, el("p", {}, "Cria ou importa as tuas metas para veres como vais."))];
+    const h = diaActivo(), largura = Math.min(document.documentElement.clientWidth, 720) - 68, b = Organizar.balanco(dados, h);
+    const t = L.tempoDaSemana(dados.tempos, h).total;
+    const semana = L.periodo("semana", h), nesta = (d) => !!d && d >= semana.de && d <= h;
+    const feitas = dados.registosRotina.filter((x) => x.feito && nesta(x.data)).length + dados.itens.filter((i) => i.feito && nesta(i.feitoEm)).length;
     return [
-      cabecalho("Gráficos", "graficos"),
-      !(dados.definicoes && dados.metas.length)
-        ? el("section", { classe: "vazio" }, el("p", {}, "Importa as tuas metas para veres os teus gráficos."))
-        : [cartaoBalanco(), cartaoClaude(), ...maisGraficos(Graficos.painel(dados, diaActivo(), largura)), linhaExportar()],
-    ].flat();
+      cabecalho("Balanço", "graficos"),
+      el("section", { classe: "widget como-vou" }, el("h2", {}, feitas ? `${feitas} ${feitas === 1 ? "feita" : "feitas"} esta semana` : b.tom === "mau" ? "Semana por começar" : b.titulo),
+        el("p", {}, b.tom === "mau" ? `Há ${b.titulo.replace(/ cois.*/, "")} de outros dias por fazer.` : b.texto)),
+      el("section", { classe: "widget opcoes" },
+        opcao("relogio", 2, "Tempo", "Esta semana", { valor: L.formatarMinutos(t), accao: () => abrirTempo() }),
+        opcao("mes", 3, nomeDoMes(mesActual()), "Caderno e revisão do mês", { accao: () => { location.hash = "#/mes"; } }),
+        opcao("graficos", 1, "Gráficos", "Todos, e exportar", { accao: () => { location.hash = "#/graficos"; } }),
+        opcao("conversa", 7, "O teu Claude", dados.conselho ? `Última resposta: ${L.formatarData(dados.conselho.data)}` : "Pergunta como estás", { accao: () => { location.hash = "#/claude"; } })),
+      Graficos.painel(dados, h, largura)[0],
+    ];
   }
 
-  // Os dois primeiros respondem a "como vou"; os outros só quando se pedem.
-  let graficosTodos = false;
-  const maisGraficos = (todos) => graficosTodos || todos.length < 4 ? todos : [...todos.slice(0, 2),
-    el("button", { type: "button", classe: "capsula largo", onclick: () => { graficosTodos = true; desenhar(); } }, `Ver mais ${todos.length - 2} gráficos`)];
+  const ecraClaude = () => [cabecalho("O teu Claude", "graficos", { voltar: "#/balanco" }), cartaoBalanco(), cartaoClaude()];
+
+  function ecraGraficos() {
+    const largura = Math.min(document.documentElement.clientWidth, 720) - 68;
+    return [cabecalho("Gráficos", "graficos", { voltar: "#/balanco" }), ...Graficos.painel(dados, diaActivo(), largura), linhaExportar()];
+  }
 
   // Como estás e porquê. Regras fixas, sem internet.
   function cartaoBalanco() {
@@ -2031,39 +2127,46 @@
           el("span", {}, el("strong", {}, dados.perfil ? dados.perfil.nome : "O teu perfil"), el("small", {}, dados.perfil ? "Editar perfil" : "Junta o teu nome e fotografia")), icone("voltar")),
         def && el("div", { classe: "numeros" }, numero(dados.metas.length, "metas"), numero(dados.itens.filter((i) => i.feito).length, "feitas"), numero(activos, activos === 1 ? "dia activo" : "dias activos"))),
       grupo("Aspecto", el("div", { classe: "escolha", role: "group", "aria-label": "Aspecto" }, opcaoTema("Claro", "claro", "sol"), opcaoTema("Escuro", "escuro", "lua"))),
-      def && grupo("Plano",
-        opcao("hoje", 1, "Período", null, { valor: `${L.formatarData(def.inicio)} a ${L.formatarData(def.fim)}` }),
-        opcao("relogio", 2, "Limite por semana", null, { valor: L.formatarMinutos(def.limiteSemanal), accao: editarLimite }),
-        opcao("alerta", 8, "Avisos no Calendário", "Prazos com aviso às 9h", { accao: explicarCalendario })),
       grupo("Conta", ...(Conta.ligada() ? [
         el("button", { type: "button", classe: "opcao", onclick: verEstadoDaConta }, el("i", { classe: "simbolo cor-1" }, icone("nuvem")), el("span", {}, Conta.email() || "A tua conta", el("small", { id: "estado-conta" }, Conta.sinal().texto))),
         opcao("editar", 2, "Mudar palavra-passe", null, { accao: mudarPalavra }),
         opcao("aparelho", 7, "Sair da conta", "Tira os dados deste aparelho", { accao: sairDaConta }),
       ] : navigator.standalone === false ? [opcao("nuvem", 1, "Entrar na conta", "Abre primeiro a app pelo ícone do ecrã principal")]
         : [opcao("nuvem", 1, "Entrar na conta", "O mesmo em todos os teus aparelhos", { accao: entrarNaConta })])),
+      grupo("Plano e dados",
+        def && opcao("relogio", 2, "Limite por semana", null, { valor: L.formatarMinutos(def.limiteSemanal), accao: editarLimite }),
+        def && opcao("alerta", 8, "Avisos no Calendário", null, { accao: explicarCalendario }),
+        opcao("exportar", 3, "Cópias e ficheiros", null, { valor: def && L.precisaDeCopia(dados.ultimaCopia, hoje()) && "Em falta", accao: () => { location.hash = "#/dados"; } })),
+      testes && grupo("Modo de teste",
+        falta > 0 && opcao("metas", 4, "Contagem a sério", `Até lá, a app trabalha como se fosse ${L.formatarData(def.inicio)}`, { valor: falta === 1 ? "amanhã" : `em ${falta} dias` }),
+        opcao("limpar", 5, "Limpar testes", "Tira confirmações e tempos, mantém as metas", { accao: () => confirmar("Limpar testes?",
+          "Todas as confirmações e tempos registados até agora serão apagados, e as caixas do Mês ficam por marcar. Antes disso, a app guarda uma cópia." + emTodos(), "Limpar",
+          () => gravarComCopia("Antes de limpar os testes", () => BD.substituirTudo(L.limparTestes(dados)), "Testes limpos.")) })),
+      el("p", { classe: "nota rodape" }, def && `Plano de ${L.formatarData(def.inicio)} a ${L.formatarData(def.fim)}`, def && el("br"), "Metas 2027, versão 16", el("br"), "Relevo: U.S. Geological Survey, por Mapzen/AWS", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
+    ];
+  }
+
+  function ecraDados() {
+    const def = dados.definicoes;
+    return [
+      cabecalho("Cópias", "definicoes", { voltar: "#/definicoes" }),
       grupo("Dados",
         def && opcao("exportar", 3, "Exportar", dados.ultimaCopia ? `Última cópia: ${L.formatarData(dados.ultimaCopia)}` : "Ainda sem cópia",
           { accao: exportar, valor: L.precisaDeCopia(dados.ultimaCopia, hoje()) && "Em falta" }),
         opcao("importar", 1, "Importar", "Um plano junta-se, uma cópia substitui tudo", { accao: () => $("ficheiro").click() }),
         opcao("limpar", 6, "Cópias automáticas", "Repor dados de antes", { accao: verCopias }),
         !Conta.ligada() && opcao("aparelho", 7, "Guardados só neste aparelho", "Se apagares a app, só os recuperas com um ficheiro exportado")),
-      testes && grupo("Modo de teste",
-        falta > 0 && opcao("metas", 4, "Contagem a sério", `Até lá, a app trabalha como se fosse ${L.formatarData(def.inicio)}`, { valor: falta === 1 ? "amanhã" : `em ${falta} dias` }),
-        opcao("limpar", 5, "Limpar testes", "Tira confirmações e tempos, mantém as metas", { accao: () => confirmar("Limpar testes?",
-          "Todas as confirmações e tempos registados até agora serão apagados, e as caixas do Mês ficam por marcar. Antes disso, a app guarda uma cópia." + emTodos(), "Limpar",
-          () => gravarComCopia("Antes de limpar os testes", () => BD.substituirTudo(L.limparTestes(dados)), "Testes limpos.")) })),
       def && el("div", { classe: "widget opcoes" },
         opcao("lixo", 8, "Apagar tudo", "Exporta primeiro", { classe: "perigosa", accao: () => confirmar("Apagar tudo?",
           `Metas, actividades, tempos, meses e perfil serão apagados. ${dados.ultimaCopia ? `A última cópia é de ${L.formatarData(dados.ultimaCopia)}.` : "Ainda não exportaste nenhum ficheiro."} Fica uma cópia automática neste aparelho, que podes apagar em Cópias automáticas.${emTodos()}`,
           "Apagar tudo", () => gravarComCopia("Antes de apagar tudo", BD.apagarTudo, "Tudo apagado.")) })),
-      el("p", { classe: "nota rodape" }, "Metas 2027, versão 15", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
     ];
   }
 
   /* ---------- Navegação ---------- */
 
   let porReler = false;
-  const ocupado = () => $("janela").open || mesPorGuardar || (document.activeElement && document.activeElement.matches("input:not([type=checkbox]), textarea, select"));
+  const ocupado = () => $("janela").open || document.querySelector(".a-deslizar") || mesPorGuardar || (document.activeElement && document.activeElement.matches("input:not([type=checkbox]), textarea, select"));
   async function reler() {
     dados = await BD.lerTudo();
     porReler = false;
@@ -2098,6 +2201,9 @@
       ecra === "hoje" ? ecraHoje()
       : ecra === "mes" ? ecraMes()
       : ecra === "graficos" ? ecraGraficos()
+      : ecra === "balanco" ? ecraBalanco()
+      : ecra === "claude" ? ecraClaude()
+      : ecra === "dados" ? ecraDados()
       : ecra === "definicoes" ? ecraDefinicoes()
       : id ? ecraMeta(decodeURIComponent(id)) : ecraMetas();
     $("ecra").replaceChildren(...conteudo.flat(2).filter(Boolean));
@@ -2106,10 +2212,10 @@
     if (ecra === "hoje") $("ecra").dataset.dia = "sim"; else delete $("ecra").dataset.dia;
 
     const metaAberta = ecra === "metas" && id && dados.metas.find((m) => m.id === decodeURIComponent(id));
-    $("novo").hidden = !dados.definicoes || !dados.metas.length || ecra === "definicoes";
+    $("novo").hidden = !dados.definicoes || !dados.metas.length || ["definicoes", "dados"].includes(ecra);
     $("novo").onclick = () => adicionar(metaAberta || null);
-    $("navegacao").replaceChildren(...[["hoje", "Hoje"], ["metas", "Metas"], ["mes", "Mês"], ["graficos", "Gráficos"]].map(([k, nome]) =>
-      el("a", { href: "#/" + k, "aria-current": k === ecra ? "page" : null }, icone(k), nome)));
+    $("navegacao").replaceChildren(...[["hoje", "Hoje", "hoje"], ["metas", "Metas", "metas"], ["balanco", "Balanço", "graficos"]].map(([k, nome, simbolo]) =>
+      el("a", { href: "#/" + k, "aria-current": k === (["mes", "graficos", "claude"].includes(ecra) ? "balanco" : ecra) ? "page" : null }, icone(simbolo), nome)));
   }
 
   /* O menu de baixo esconde-se ao descer a página e volta ao subir.
@@ -2140,7 +2246,7 @@
   window.addEventListener("resize", () => {
     if (window.innerWidth === larguraAnterior) return;
     larguraAnterior = window.innerWidth;
-    if (dados && location.hash.startsWith("#/graficos")) desenhar();
+    if (dados && /^#\/(graficos|balanco)/.test(location.hash)) desenhar();
   });
   // Ao voltar à app noutro dia, os prazos têm de estar certos.
   document.addEventListener("visibilitychange", () => {

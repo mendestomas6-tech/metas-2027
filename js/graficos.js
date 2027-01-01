@@ -65,12 +65,12 @@ const Graficos = (function () {
   // O número grande sobe de zero até ao valor.
   const parado = matchMedia("(prefers-reduced-motion: reduce)");
   function contar(no) {
-    const texto = no && no.firstChild, fim = no && Number(no.dataset.valor);
+    const texto = no && no.firstChild, escrito = no && no.dataset.valor, fim = no && Number(escrito.replace(",", "."));
     if (!fim || parado.matches) return;
     const inicio = performance.now();
     const passo = (agora) => {
       const t = Math.max(0, Math.min(1, (agora - inicio) / 900));
-      texto.data = no.dataset.unidade === "min" ? L.formatarMinutos(Math.round(fim * (1 - (1 - t) ** 3))) : String(Math.round(fim * (1 - (1 - t) ** 3)));
+      texto.data = no.dataset.unidade === "min" ? L.formatarMinutos(Math.round(fim * (1 - (1 - t) ** 3))) : t === 1 ? escrito : escrito.includes(",") ? (fim * (1 - (1 - t) ** 3)).toFixed(1).replace(".", ",") : String(Math.round(fim * (1 - (1 - t) ** 3)));
       if (t < 1 && no.isConnected) requestAnimationFrame(passo);
     };
     requestAnimationFrame(passo);
@@ -155,11 +155,10 @@ const Graficos = (function () {
 
     const fins = L.MESES.map((nome, n) => [nome, L.fimDoMes(`2027-${String(n + 1).padStart(2, "0")}-01`)]);
     const ate = (data) => pontos.filter((p) => p.data <= data).pop();
-    const real = L.percentagem(L.progressoGlobal(d.metas, L.contas(d)));
-    const previsto = L.percentagem(L.previstoGlobal(d.metas, L.contas(d), hoje));
-    const diferenca = real - previsto, mes = Organizar.objectivoDoMes(d, hoje);
+    const real = L.progressoGlobal(d.metas, L.contas(d)), previsto = L.previstoGlobal(d.metas, L.contas(d), hoje);
+    const diferenca = Math.round((real - previsto) * 100), mes = Organizar.objectivoDoMes(d, hoje);
     const distancia = Math.abs(diferenca) === 1 ? "1 ponto" : `${Math.abs(diferenca)} pontos`;
-    return cartao({ titulo: "O meu ano", valor: real, unidade: "%", nota: previsto > 0 ? `Previsto para hoje: ${previsto}%` : `Objectivo para o fim de ${mes.nome}: ${mes.alvo}%`,
+    return cartao({ titulo: "O meu ano", valor: L.umaCasa(real), unidade: "%", nota: previsto > 0 ? `Previsto para hoje: ${L.umaCasa(previsto)}%` : `Objectivo para o fim de ${mes.nome}: ${mes.alvo}%`,
       etiqueta: !ultimo ? null : diferenca > 0 ? [`${distancia} à frente`, "concluida"] : diferenca < 0 ? [`${distancia} atrás`, "atrasada"] : ["Em dia", "curso"] },
       el("div", {}, s, legenda([["Feito", "var(--c1)", true], ["Previsto", "var(--contorno)", true], ["Marco", "var(--suave)"]])),
       ["Até ao fim de", "Real", "Previsto"], fins.map(([nome, data]) => {
@@ -170,7 +169,7 @@ const Graficos = (function () {
 
   function cargaPorMes(d, hoje, largura) {
     const meses = L.itensPorMes(d.itens, 2027, hoje);
-    const partes = [["feitos", "Feitos", "var(--c1)"], ["porFazer", "Por fazer", "var(--azul-claro)"], ["atrasados", "Atrasados", "var(--critico)"]];
+    const partes = [["feitos", "Feitos", "var(--w-verde)"], ["porFazer", "Por fazer", "var(--azul-claro)"], ["atrasados", "Atrasados", "var(--ambar)"]];
     const total = (m) => m.feitos + m.porFazer + m.atrasados;
     const maximo = Math.max(1, ...meses.map(total));
     const topo = 20, alto = 140, passo = largura / 12, larg = Math.min(26, passo - 7);
