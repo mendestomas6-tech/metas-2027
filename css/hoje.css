@@ -281,9 +281,6 @@ dialog h2:focus { outline: 0; }
 .contagem strong { font-size: clamp(42px, 15vw, 62px); line-height: 1.05; font-weight: 600; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
 .contagem small { font-size: 15px; font-weight: 500; }
 .nota-contagem { margin: 14px 0 0; text-align: center; }
-.contagem.feita { width: 104px; margin: 14px auto 18px; }
-.contagem.feita i { display: grid; place-items: center; height: 100%; border-radius: 50%; background: var(--cor); color: #fff; animation: chegar .5s var(--suave-mov); }
-.contagem.feita .icone { width: 48px; height: 48px; stroke-width: 2.2; }
 .ao-centro { text-align: center; }
 #contagem { display: flex; align-items: center; gap: 10px; flex: 0 1 492px; min-height: 48px; margin: 0; padding: 6px 18px 6px 7px; border: 0; border-radius: 24px; background: var(--w-cartao); box-shadow: 0 6px 26px rgb(0 0 0 / .1), inset 0 0 0 .5px rgb(0 0 0 / .06); font-size: 15px; font-weight: 500; text-align: left; }
 #contagem[hidden] { display: none; }
@@ -522,3 +519,11 @@ dialog { padding-top: 24px; }
 .accoes button { flex: 1; padding: 0 8px; white-space: nowrap; min-height: 54px; border-radius: 27px; }
 .accoes button .icone { width: 19px; height: 19px; margin-right: 7px; vertical-align: -4px; stroke-width: 2; }
 @media (max-width: 359px) { .w-aneis { gap: 12px; } .w-aneis .aneis { width: 80px; } .medida strong { font-size: 21px; } }
+
+/* Resultado e fecho de cada sessão de tempo */
+.comecar input { width: 100%; min-height: 50px; margin-bottom: 14px; padding: 0 16px; border: 1.5px solid transparent; border-radius: 25px; background: var(--w-cinza); color: inherit; font: inherit; }
+.comecar input:focus { outline: 0; border-color: var(--accao); }
+.comecar input::placeholder { color: var(--suave); opacity: 1; }
+.resultado { margin: -8px 0 20px; text-align: center; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.resultado small { display: block; margin-bottom: 2px; font-weight: 400; }
+#janela .nota + .campo { margin-top: 12px; }

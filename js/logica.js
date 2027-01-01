@@ -198,6 +198,7 @@
   }
 
   // Minutos registados em cada meta desde o início do ano.
+  const ultimaSessao = (tempos, metaId) => tempos.filter((t) => t.metaId === metaId && t.registadoEm).sort((a, b) => b.registadoEm - a.registadoEm)[0] || null;
   function minutosPorMeta(tempos) {
     const soma = {};
     for (const t of tempos) soma[t.metaId] = (soma[t.metaId] || 0) + t.minutos;
@@ -440,7 +441,7 @@
       if (!Array.isArray(d.tempos)) erro('A lista "tempos" está errada.');
       ids(d.tempos, "tempos");
       for (const t of d.tempos)
-        if (!idsMetas.has(t.metaId) || !dataValida(t.data) || !positivo(t.minutos)) erro("Há um registo de tempo errado.");
+        if (!idsMetas.has(t.metaId) || !dataValida(t.data) || !positivo(t.minutos) || ["resultado", "feito", "proximo"].some((k) => t[k] !== undefined && typeof t[k] !== "string")) erro("Há um registo de tempo errado.");
     }
     if (d.meses !== undefined) {
       if (!Array.isArray(d.meses)) erro('A lista "meses" está errada.');
@@ -468,7 +469,7 @@
     formatarData, descreverPrazo,
     estaAtrasado, progressoMeta, progressoGlobal, percentagem, estadoMeta, ordenarItens, proximaAccao, ordenarMetas,
     evolucao, itensPorMes, diasActivos, minutosPorMeta, progressoPrevisto, previstoGlobal, tempoPorSemana,
-    VISTAS, MESES_COMPLETOS, periodo, itensDoPeriodo, tempoDaSemana, minutosPlaneados, formatarMinutos, restaDaContagem, minutosContados, relogioDaContagem, diasComMovimento,
+    VISTAS, MESES_COMPLETOS, periodo, itensDoPeriodo, tempoDaSemana, minutosPlaneados, formatarMinutos, ultimaSessao, restaDaContagem, minutosContados, relogioDaContagem, diasComMovimento,
     mesVazio, copiarPorFazer, dadosParaExportar, precisaDeCopia,
     PONTOS_DA_SERIE, datasDaSerie, formatarPontos, calendario,
     limparTestes, validarDados,
