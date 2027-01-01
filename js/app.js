@@ -884,12 +884,12 @@
     return [
       el("section", { classe: "vazio" },
         el("p", {}, "Ainda não há metas."),
-        // navigator.standalone só existe no iPhone e no iPad.
-        navigator.standalone === false && el("p", { classe: "efeito" }, "Estás no Safari. Instala primeiro a app: Partilhar, Adicionar ao ecrã principal. Depois abre-a pelo ícone e começa lá."),
         el("div", { classe: "botoes empilhados" },
-          navigator.standalone !== false && !Conta.ligada() && el("button", { type: "button", classe: "principal", onclick: entrarNaConta }, "Entrar na conta"),
+          !Conta.ligada() && el("button", { type: "button", classe: "principal", onclick: entrarNaConta }, "Entrar na conta"),
           el("button", { type: "button", classe: Conta.ligada() && "principal", onclick: comecarDoZero }, "Criar a primeira meta"),
-          botaoImportar("")))];
+          botaoImportar("")),
+        // navigator.standalone só existe no iPhone e no iPad.
+        navigator.standalone === false && el("p", { classe: "nota" }, Conta.ligada() ? "Para a teres no ecrã principal: Partilhar, Adicionar ao ecrã principal." : "Para a teres no ecrã principal: Partilhar, Adicionar ao ecrã principal. Sem conta, faz isso antes de criar metas: o que fica aqui não passa para lá."))];
   }
 
   async function comecarDoZero() {
@@ -2131,7 +2131,7 @@
         el("button", { type: "button", classe: "opcao", onclick: verEstadoDaConta }, el("i", { classe: "simbolo cor-1" }, icone("nuvem")), el("span", {}, Conta.email() || "A tua conta", el("small", { id: "estado-conta" }, Conta.sinal().texto))),
         opcao("editar", 2, "Mudar palavra-passe", null, { accao: mudarPalavra }),
         opcao("aparelho", 7, "Sair da conta", "Tira os dados deste aparelho", { accao: sairDaConta }),
-      ] : navigator.standalone === false ? [opcao("nuvem", 1, "Entrar na conta", "Abre primeiro a app pelo ícone do ecrã principal")]
+      ]
         : [opcao("nuvem", 1, "Entrar na conta", "O mesmo em todos os teus aparelhos", { accao: entrarNaConta })])),
       grupo("Plano e dados",
         def && opcao("relogio", 2, "Limite por semana", null, { valor: L.formatarMinutos(def.limiteSemanal), accao: editarLimite }),
@@ -2142,7 +2142,7 @@
         opcao("limpar", 5, "Limpar testes", "Tira confirmações e tempos, mantém as metas", { accao: () => confirmar("Limpar testes?",
           "Todas as confirmações e tempos registados até agora serão apagados, e as caixas do Mês ficam por marcar. Antes disso, a app guarda uma cópia." + emTodos(), "Limpar",
           () => gravarComCopia("Antes de limpar os testes", () => BD.substituirTudo(L.limparTestes(dados)), "Testes limpos.")) })),
-      el("p", { classe: "nota rodape" }, def && `Plano de ${L.formatarData(def.inicio)} a ${L.formatarData(def.fim)}`, def && el("br"), "Metas 2027, versão 16", el("br"), "Relevo: U.S. Geological Survey, por Mapzen/AWS", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
+      el("p", { classe: "nota rodape" }, def && `Plano de ${L.formatarData(def.inicio)} a ${L.formatarData(def.fim)}`, def && el("br"), "Metas 2027, versão 17", el("br"), "Relevo: U.S. Geological Survey, por Mapzen/AWS", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
     ];
   }
 
