@@ -36,7 +36,9 @@ const BD = (function () {
       const t = bd.transaction(listas, "readwrite");
       t.oncomplete = () => resolver();
       t.onerror = t.onabort = () => falhar(t.error);
-      trabalho((nome) => t.objectStore(nome));
+      // Se o código falhar a meio, desfaz o que já foi pedido.
+      try { trabalho((nome) => t.objectStore(nome)); }
+      catch (e) { falhar(e); t.abort(); }
     });
   }
 

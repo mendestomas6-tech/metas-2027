@@ -35,6 +35,7 @@
       dados = await BD.lerTudo();
       desenhar();
       acompanharContagem();
+      if (dados.metas.length) protegerDados();
       if (mensagem) avisar(mensagem);
       return true;
     } catch (e) {
@@ -98,6 +99,26 @@
       const c = j.getBoundingClientRect();
       return e.target === j && (e.clientX < c.left || e.clientX > c.right || e.clientY < c.top || e.clientY > c.bottom);
     };
+    // Puxar a folha para baixo, a partir do topo, é o mesmo que tocar fora.
+    let puxar = null;
+    j.addEventListener("touchstart", (e) => {
+      const y = e.touches[0].clientY;
+      puxar = e.touches.length === 1 && j.scrollTop <= 0 && !j.classList.contains("com-teclado") && !e.target.closest("button, input, textarea, select")
+        && y - j.getBoundingClientRect().top < 72 && y >= j.getBoundingClientRect().top ? { y, d: 0 } : null;
+    }, { passive: true });
+    j.addEventListener("touchmove", (e) => {
+      if (!puxar) return;
+      puxar.d = Math.max(0, e.touches[0].clientY - puxar.y);
+      e.preventDefault();
+      j.style.translate = `0 ${puxar.d}px`;
+    }, { passive: false });
+    for (const tipo of ["touchend", "touchcancel"]) j.addEventListener(tipo, () => {
+      if (!puxar) return;
+      const fechar = tipo === "touchend" && puxar.d > 90;
+      puxar = null;
+      if (fechar) { sairDaJanela(); setTimeout(() => { j.style.translate = ""; }, 260); }
+      else j.style.translate = "";
+    });
     let comecouFora = false; // arrastar de dentro para fora não fecha
     j.addEventListener("pointerdown", (e) => { comecouFora = fora(e); });
     j.addEventListener("click", (e) => {
@@ -154,7 +175,7 @@
       ajuda && el("small", {}, ajuda));
   }
 
-  function formulario(titulo, corpo, aoGuardar, aoApagar, botao = "Guardar") {
+  function formulario(titulo, corpo, aoGuardar, aoApagar, botao = "Guardar", emBaixo = false) {
     let ocupado = false;
     abrirJanela(el("form", {
       onsubmit: async (ev) => {
@@ -166,9 +187,13 @@
         else ocupado = false;
       },
     },
-      el("h2", { id: "janela-titulo" }, titulo),
+      !emBaixo && el("div", { classe: "botoes barra-folha" },
+        el("button", { type: "button", classe: "redondo cinza", "aria-label": "Cancelar", onclick: fecharJanela }, icone("fechar")),
+        el("h2", { id: "janela-titulo" }, titulo),
+        el("button", { type: "submit", classe: "principal" }, botao)),
+      emBaixo && el("h2", { id: "janela-titulo" }, titulo),
       corpo,
-      el("div", { classe: "botoes" },
+      emBaixo && el("div", { classe: "botoes" },
         el("button", { type: "button", onclick: fecharJanela }, "Cancelar"),
         el("button", { type: "submit", classe: "principal" }, botao)),
       aoApagar && el("button", { type: "button", classe: "apagar", onclick: aoApagar }, "Apagar")));
@@ -328,7 +353,7 @@
       (!meta || item) && campo("Meta", escolhaMeta),
       campoPrazo,
       repetir,
-      el("details", { open: !!item || marco }, el("summary", {}, "Mais opções"), campo("Tipo", tipo), campoPontos),
+      el("details", {}, el("summary", {}, item || marco ? `Tipo e impacto: ${L.TIPOS[tipo.value].nome.toLowerCase()}, ${L.formatarPontos(Number(pontos.value))}` : "Mais opções"), campo("Tipo", tipo), campoPontos),
       efeito,
     ].filter(Boolean), async () => {
       if (!textoLimpo(texto)) return false;
@@ -352,10 +377,10 @@
   function adicionar(meta, inicial = "") {
     const texto = areaTexto(inicial, "Ex.: ligar ao João amanhã e rever o capítulo 3 até sexta", 4);
     const atalho = (simbolo, nome, accao) => el("button", { type: "button", onclick: accao }, icone(simbolo), nome);
-    formulario("O que tens para fazer?", [
-      el("button", { type: "button", classe: "dica-voz", onclick: () => texto.focus() }, icone("microfone"), el("span", {}, "Escreve, ou fala com o microfone do teclado. Podes dizer várias coisas seguidas.")),
+    formulario("Nova tarefa", [
       texto,
-      el("div", { classe: "atalhos" },
+      el("p", { classe: "nota dica-curta" }, icone("microfone"), "Uma ou várias, a escrever ou a ditar."),
+      el("details", { classe: "outras-formas" }, el("summary", {}, "Outras formas"), el("div", { classe: "atalhos" },
         atalho("enviar", "Pedir ao Claude", () => {
           if (!textoLimpo(texto)) return;
           const c = contexto();
@@ -363,7 +388,7 @@
         }),
         atalho("colar", "Colar resposta", () => colarResposta()),
         atalho("editar", "Preencher à mão", () => editarItem(meta, null)),
-        ultimaTroca && atalho("limpar", "Anular a última resposta", anularTroca)),
+        ultimaTroca && atalho("limpar", "Anular a última resposta", anularTroca))),
     ], async () => {
       if (!textoLimpo(texto)) return false;
       const voltar = () => adicionar(meta, texto.value);
@@ -458,7 +483,7 @@
       ultimaTroca = troca;
       avisar((mudancas.size ? (n === 1 ? "1 alteração feita" : `${n} alterações feitas`) : n === 1 ? "1 tarefa guardada" : `${n} tarefas guardadas`) + (jaHavia ? "." + jaHavia : ""), ["Anular", anularTroca]);
       return true;
-    });
+    }, null, "Guardar", true);
     actualizar();
     porGravar = true;
   }
@@ -622,6 +647,47 @@
 
   /* ---------- Importar ---------- */
 
+  // Pede ao browser para não apagar os dados quando faltar espaço. Basta uma vez por abertura.
+  let protegido = false;
+  function protegerDados() {
+    if (protegido || !(navigator.storage && navigator.storage.persist)) return;
+    protegido = true;
+    navigator.storage.persist().catch(() => {});
+  }
+
+  // Para o que substitui ou apaga tudo: guarda primeiro uma cópia e deixa anular.
+  async function gravarComCopia(motivo, trabalho, mensagem) {
+    const havia = dados.metas.length || dados.itens.length || dados.emEspera.length || dados.meses.length;
+    const ok = await gravar(async () => { await Copias.guardar(await BD.lerTudo(), motivo); await trabalho(); });
+    if (ok) avisar(mensagem, havia ? ["Anular", async () => { const [c] = await Copias.lista(); if (c) reporCopia(c); }] : null);
+    return ok;
+  }
+
+  const reporCopia = (c) => gravarComCopia("Antes de repor", async () => {
+    await BD.substituirTudo(L.validarDados(c.dados));
+    if (c.ultimaCopia) await BD.guardarCopia(c.ultimaCopia);
+    await BD.guardarConselho(c.conselho || null);
+  }, "Dados repostos.");
+
+  async function verCopias() {
+    let copias;
+    try { copias = await Copias.lista(); } catch (e) { console.error(e); avisar("Não foi possível abrir as cópias."); return; }
+    const quando = (c) => { const d = new Date(c.quando); return `${L.formatarData(L.hojeEmLuanda(d))}, ${new Intl.DateTimeFormat("pt-PT", { timeZone: "Africa/Luanda", hour: "2-digit", minute: "2-digit" }).format(d)}`; };
+    abrirJanela(
+      el("h2", { id: "janela-titulo" }, "Cópias automáticas"),
+      el("p", { classe: "nota" }, copias.length ? "As últimas 5, guardadas só neste aparelho. Toca numa para a repor." : "Ainda não há cópias. A app guarda uma por semana e antes de substituir ou apagar tudo."),
+      copias.length > 0 && el("div", { classe: "opcoes formatos" }, copias.map((c) => {
+        const feitas = c.dados.itens.filter((i) => i.feito).length;
+        return opcao("limpar", 1, quando(c), `${c.motivo}. ${c.dados.metas.length} metas, ${feitas} de ${c.dados.itens.length} feitas`, { accao: () => confirmar("Repor esta cópia?",
+          `Os dados da app voltam a como estavam a ${quando(c)}. Os de agora ficam guardados numa cópia.`, "Repor", () => reporCopia(c)) });
+      })),
+      el("div", { classe: "botoes" },
+        copias.length > 0 && el("button", { type: "button", classe: "perigo", onclick: () => confirmar("Apagar as cópias?", "Os dados da app não mudam. As cópias não se recuperam.", "Apagar", async () => {
+          try { await Copias.apagarTodas(); avisar("Cópias apagadas."); } catch (e) { console.error(e); avisar("Não foi possível apagar as cópias."); }
+        }) }, "Apagar cópias"),
+        el("button", { type: "button", onclick: fecharJanela }, "Fechar")));
+  }
+
   async function importar(ficheiro) {
     let novos;
     try {
@@ -634,16 +700,14 @@
       return;
     }
     const guardar = async () => {
-      const ok = await gravar(async () => { await BD.substituirTudo(novos); await BD.guardarCopia(hoje()); }, "Dados importados.");
+      const ok = await gravarComCopia("Antes de importar", async () => { await BD.substituirTudo(novos); await BD.guardarCopia(hoje()); }, "Dados importados.");
       if (!ok) return;
       location.hash = "#/hoje";
-      // Pede ao browser para não apagar os dados quando faltar espaço.
-      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     };
     const vazio = !dados.metas.length && !dados.itens.length && !dados.emEspera.length && !dados.meses.length;
     if (vazio) return guardar();
     confirmar("Substituir tudo?",
-      `O ficheiro tem ${novos.metas.length} metas e ${novos.itens.length} marcos e actividades. Os dados que tens agora na app serão apagados.`,
+      `O ficheiro tem ${novos.metas.length} metas e ${novos.itens.length} marcos e actividades. Os dados que tens agora na app saem, mas ficam numa cópia automática.`,
       "Substituir", guardar);
   }
 
@@ -741,9 +805,8 @@
     topo.lastElementChild.replaceChildren(...[
       voltar && el("a", { href: voltar, classe: "redondo", "aria-label": "Voltar" }, icone("voltar")),
       el("div", {}, porCima && el("small", {}, porCima), el("h1", {}, titulo)),
-      el("button", { type: "button", classe: "perfil", "aria-label": nome ? `Perfil de ${nome}` : "Criar perfil", onclick: editarPerfil },
-        retrato(dados.perfil), el("span", {}, nome || "Perfil")),
-      cena !== "definicoes" && el("a", { href: "#/definicoes", classe: "redondo" + (copia ? " com-aviso" : ""), "aria-label": copia ? "Definições, falta fazer uma cópia" : "Definições" }, icone("definicoes")),
+      cena !== "definicoes" && el("a", { href: "#/definicoes", classe: "redondo conta" + (copia ? " com-aviso" : ""),
+        "aria-label": (nome ? `Perfil de ${nome} e definições` : "Perfil e definições") + (copia ? ", falta fazer uma cópia" : "") }, retrato(dados.perfil)),
     ].filter(Boolean));
   }
 
@@ -796,8 +859,14 @@
       el("div", { classe: "numeros" },
         numero(`${marcos.filter((i) => i.feito).length} de ${marcos.length}`, "marcos feitos"),
         numero(String(atrasados), atrasados === 1 ? "atrasado" : "atrasados"),
-        numero(prox ? L.formatarData(prox.prazo) : "Nenhum", prox ? "prazo, " + L.descreverPrazo(prox.prazo, h) : "próximo prazo")));
+        numero(prox ? prazoCurto(prox.prazo, h) : "Nenhum", "próximo prazo")));
   }
+
+  // Um prazo perto diz-se em dias; um prazo longe diz-se pela data.
+  const prazoCurto = (prazo, h) => {
+    const texto = L.descreverPrazo(prazo, h).replace(/^é /, "");
+    return Math.abs(L.diasEntre(h, prazo)) <= 7 ? texto[0].toUpperCase() + texto.slice(1) : L.formatarData(prazo);
+  };
 
   function cartaoMeta(m, h) {
     const itens = itensDe(m.id);
@@ -809,9 +878,10 @@
       el("div", { classe: "cartao-texto" },
         el("h2", {}, m.nome),
         el("p", {}, prox ? prox.texto : itens.length ? "Tudo feito." : "Ainda sem marcos."),
-        el("div", { classe: "cartao-pe" }, etiquetaEstado(estado),
-          prox && el("small", { classe: L.estaAtrasado(prox, h) ? "atraso" : "" },
-            `${L.formatarData(prox.prazo)}, ${L.descreverPrazo(prox.prazo, h)}`))));
+        // Só se assinala o que foge ao normal: atrasada ou concluída.
+        estado === "Concluída" ? etiquetaEstado(estado)
+          : prox && el("small", { classe: L.estaAtrasado(prox, h) ? "atraso" : "" }, prazoCurto(prox.prazo, h))),
+      icone("voltar"));
   }
 
   const espera = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -858,12 +928,13 @@
     const quando = i.feito
       ? (i.feitoEm ? "feito a " + L.formatarData(i.feitoEm) : "feito")
       : `${L.formatarData(i.prazo)}, ${L.descreverPrazo(i.prazo, h)}`;
+    caixa.setAttribute("aria-label", i.texto);
     return el("li", { classe: corDaMeta(meta) + (i.feito ? " feito" : "") },
-      el("label", { for: id }, caixa,
-        el("span", {}, el("span", { classe: "texto" }, i.texto),
-          mostrarMeta && el("small", { classe: "da-meta" }, el("i"), meta.nome),
-          el("small", { classe: L.estaAtrasado(i, h) ? "atraso" : "" }, tipo + quando + (mostrarMeta ? "" : " · " + L.formatarPontos(i.pontos))))),
-      el("button", { type: "button", classe: "botao-icone", "aria-label": "Editar: " + i.texto, onclick: () => editarItem(meta, i) }, icone("editar")));
+      el("label", { for: id, classe: "so-caixa" }, caixa),
+      el("button", { type: "button", classe: "linha-texto", "aria-label": "Abrir: " + i.texto, onclick: () => abrirTarefa(meta, i) },
+        el("span", { classe: "texto" }, i.texto),
+        mostrarMeta && el("small", { classe: "da-meta" }, el("i"), meta.nome),
+        el("small", { classe: L.estaAtrasado(i, h) ? "atraso" : "" }, tipo + quando)));
   }
 
   // Listas grandes mostram as primeiras 20 linhas e um botão para ver o resto.
@@ -916,7 +987,7 @@
     const ano = L.progressoGlobal(dados.metas, dados.itens);
     const dia = L.itensDoPeriodo(dados.itens, h, h, h);
     const tempo = L.tempoDaSemana(dados.tempos, h).total, limite = dados.definicoes.limiteSemanal;
-    const linha = (cor, nome, valor, resto) => el("div", { classe: "medida " + cor }, el("span", {}, nome), el("strong", {}, valor, resto && el("small", {}, resto)));
+    const linha = (cor, nome, valor, resto) => el("div", { classe: "medida " + cor }, el("span", {}, nome), el("strong", {}, valor, resto && el("small", { classe: resto === "%" ? null : "resto" }, resto)));
     return bloco("w-aneis", { href: "#/graficos", "aria-label": "Resumo. Abrir gráficos" },
       aneis([
         { chave: "ano", fraccao: ano, cor: "var(--w-azul)" },
@@ -925,8 +996,8 @@
       ], { tamanho: 152, grossura: 14, intervalo: 5, nome: "Ano, dia e tempo da semana" }),
       el("div", { classe: "medidas" },
         linha("azul", "Ano", String(L.percentagem(ano)), "%"),
-        linha("verde", "Dia", String(dia.feitas.length), "/" + dia.total),
-        linha(tempo > limite ? "passou" : "coral", tempo > limite ? "Acima do limite" : "Tempo", L.formatarMinutos(tempo).replace(" min", ""), (tempo < 60 ? "min" : "") + "/" + L.formatarMinutos(limite))));
+        linha("verde", "Dia", String(dia.feitas.length), "de " + dia.total),
+        linha(tempo > limite ? "passou" : "coral", tempo > limite ? "Acima do limite" : "Tempo", L.formatarMinutos(tempo).replace(" min", ""), (tempo < 60 ? "min " : "") + "de " + L.formatarMinutos(limite))));
   }
 
   function widgetLista(h, base) {
@@ -934,29 +1005,65 @@
     const r = L.itensDoPeriodo(dados.itens, p.de, p.ate, h);
     const { inicio, fim } = dados.definicoes;
     const actual = p.de <= h && h <= p.ate;
-    const curtos = { dia: ["D", "Dia"], semana: ["S", "Semana"], mes: ["M", "Mês"], trimestre: ["3M", "Trimestre"], semestre: ["6M", "Semestre"], ano: ["A", "Ano"] };
+    const nomes = { dia: "Dia", semana: "Semana", mes: "Mês", trimestre: "Trimestre", semestre: "Semestre", ano: "Ano" };
     const titulo = vista === "dia" ? (actual ? "Hoje" : p.titulo.split(",")[0].replace("-feira", "") + " " + Number(p.de.slice(8)))
       : vista === "semana" ? (actual ? "Esta semana" : p.titulo) : vista === "mes" ? p.titulo.split(" ")[0] : p.titulo;
+    const periodos = el("select", { "aria-label": "Período", onchange: () => transitar(() => { vista = periodos.value; dataVista = null; listaAberta = feitasAbertas = false; }) },
+      Object.entries(nomes).map(([k, nome]) => el("option", { value: k }, nome)));
+    periodos.value = vista;
     const porFazer = [...r.acumuladas, ...r.porFazer];
+    // Com uma sessão a contar, a cápsula já mostra o que está a ser feito.
+    const agora = vista === "dia" && actual && !dados.contagem ? porFazer.shift() : null;
     const MAXIMO = 4;
     const visiveis = listaAberta ? porFazer.slice(0, 60) : porFazer.slice(0, porFazer.length === MAXIMO + 1 ? MAXIMO + 1 : MAXIMO);
     const escondidas = porFazer.length - visiveis.length;
     const seta = (nome, data, parado, classe) => el("button", { type: "button", classe: "seta " + classe, "aria-label": nome, disabled: parado,
       onclick: () => transitar(() => { dataVista = data; listaAberta = feitasAbertas = false; }) }, icone("voltar"));
     return bloco("w-lista", {},
-      el("div", { classe: "segmentos", role: "group", "aria-label": "Período" }, Object.entries(curtos).map(([k, [letra, nome]]) =>
-        el("button", { type: "button", "aria-label": nome, "aria-pressed": String(k === vista),
-          onclick: () => transitar(() => { vista = k; dataVista = null; listaAberta = feitasAbertas = false; }) }, letra))),
-      el("div", { classe: "lista-topo" }, el("h2", {}, titulo),
+      el("div", { classe: "lista-topo" },
+        // O título é o menu dos períodos: no iPhone abre o menu do próprio sistema.
+        el("label", { classe: "escolher-periodo" }, el("h2", {}, titulo), icone("voltar"), periodos),
         r.acumuladas.length > 0 && el("span", { classe: "em-atraso" }, `${r.acumuladas.length} em atraso`),
         el("span", { classe: "setas" }, seta("Período anterior", L.somarDias(p.de, -1), p.de <= inicio, ""), seta("Período seguinte", L.somarDias(p.ate, 1), p.ate >= fim, "virado"))),
+      agora && cartaoAgora(agora, h),
       visiveis.length > 0 && el("ul", { classe: "tarefas" }, visiveis.map((i) => tarefa(i, h))),
       escondidas > 0 && el("button", { type: "button", classe: "mais-linhas", onclick: () => transitar(() => { listaAberta = true; }) }, `Mais ${escondidas}`),
-      !porFazer.length && el("div", { classe: "limpo" }, el("i", { classe: r.feitas.length ? "cheio" : "" }, icone(r.feitas.length ? "certo" : "estrela")),
+      !agora && !porFazer.length && el("div", { classe: "limpo" }, el("i", { classe: r.feitas.length ? "cheio" : "" }, icone(r.feitas.length ? "certo" : "estrela")),
         el("strong", {}, r.feitas.length ? "Tudo feito" : "Livre")),
       r.feitas.length > 0 && el("button", { type: "button", classe: "mais-linhas feitas-botao", "aria-expanded": String(feitasAbertas),
         onclick: () => transitar(() => { feitasAbertas = !feitasAbertas; }) }, icone("certo"), `${r.feitas.length} ${r.feitas.length === 1 ? "feita" : "feitas"}`),
       feitasAbertas && el("ul", { classe: "tarefas" }, r.feitas.slice(0, 60).map((i) => tarefa(i, h))));
+  }
+
+  // O que fazer já: uma tarefa, dois botões.
+  function cartaoAgora(i, h) {
+    const meta = dados.metas.find((m) => m.id === i.metaId), atraso = L.estaAtrasado(i, h);
+    return el("div", { classe: "a-seguir " + corDaMeta(meta) },
+      el("button", { type: "button", classe: "agora-texto", "aria-label": `Abrir: ${i.texto}`, onclick: () => abrirTarefa(meta, i) },
+        el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta))),
+        el("span", {}, el("small", { classe: atraso ? "atraso" : "" }, atraso ? `Agora, ${L.descreverPrazo(i.prazo, h)}` : "Agora"), i.texto)),
+      accoesDaTarefa(meta, i));
+  }
+
+  const accoesDaTarefa = (meta, i) => el("div", {},
+    el("button", { type: "button", classe: "principal", onclick: () => { if (!dados.contagem) metaDoTempo = meta.id; abrirTempo(); } }, icone("comecar"), "Começar"),
+    el("button", { type: "button", onclick: async () => {
+      if ($("janela").open) fecharJanela();
+      if (await marcar(i, true)) avisar("Feito.", ["Anular", () => marcar(dados.itens.find((x) => x.id === i.id), false)]);
+    } }, icone("certo"), "Já fiz"));
+
+  // Tocar numa tarefa mostra-a por inteiro. Editar é o passo seguinte.
+  function abrirTarefa(meta, i) {
+    const h = diaActivo();
+    abrirJanela(
+      el("div", { classe: "botoes barra-folha" },
+        el("button", { type: "button", classe: "redondo cinza", "aria-label": "Fechar", onclick: fecharJanela }, icone("fechar")), el("span"),
+        el("button", { type: "button", onclick: () => editarItem(meta, i) }, "Editar")),
+      el("div", { classe: "ver-tarefa " + corDaMeta(meta) },
+        el("h2", { id: "janela-titulo" }, i.texto),
+        el("p", {}, el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta))), meta.nome),
+        el("p", { classe: L.estaAtrasado(i, h) ? "atraso" : "nota" }, i.feito ? (i.feitoEm ? "Feito a " + L.formatarData(i.feitoEm) : "Feito") : `${L.formatarData(i.prazo)}, ${L.descreverPrazo(i.prazo, h)}`)),
+      !i.feito && el("div", { classe: "accoes " + corDaMeta(meta) }, accoesDaTarefa(meta, i)));
   }
 
   // Círculo para marcar, texto para abrir. O resto só aparece ao tocar.
@@ -969,7 +1076,7 @@
     } });
     return el("li", { classe: corDaMeta(meta) + (i.feito ? " feito" : "") },
       el("label", { for: id }, caixa),
-      el("button", { type: "button", classe: "tarefa-texto", "aria-label": `Abrir: ${i.texto}`, onclick: () => editarItem(meta, i) },
+      el("button", { type: "button", classe: "tarefa-texto", "aria-label": `Abrir: ${i.texto}`, onclick: () => abrirTarefa(meta, i) },
         el("span", {}, i.texto),
         !i.feito && i.prazo !== h && el("small", { classe: atraso ? "atraso" : "" }, atraso ? `${-L.diasEntre(h, i.prazo)} d` : L.formatarData(i.prazo)),
         el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta)))));
@@ -980,7 +1087,7 @@
     if (!i) return bloco("w-prazo", {}, el("strong", { classe: "enorme" }, icone("certo")), el("p", {}, "Sem marcos à vista"));
     const meta = dados.metas.find((m) => m.id === i.metaId);
     const dias = L.diasEntre(h, i.prazo);
-    return bloco("w-prazo", { onclick: () => editarItem(meta, i), "aria-label": `Próximo marco: ${i.texto}, ${L.descreverPrazo(i.prazo, h)}` },
+    return bloco("w-prazo", { onclick: () => abrirTarefa(meta, i), "aria-label": `Próximo marco: ${i.texto}, ${L.descreverPrazo(i.prazo, h)}` },
       el("div", { classe: "w-topo" }, el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta))), el("span", {}, L.formatarData(i.prazo))),
       el("div", { classe: "enorme" }, dias === 0 ? "Hoje" : String(dias), dias > 0 && el("small", {}, dias === 1 ? "dia" : "dias")),
       el("p", {}, i.texto));
@@ -1081,7 +1188,7 @@
 
   async function comecarContagem(metaId, minutos) {
     Som.preparar();
-    if (await mudarContagem({ id: novoId(), metaId, minutos, data: diaActivo(), fim: Date.now() + minutos * 60000, resta: null })) abrirContagem();
+    if (await mudarContagem({ id: novoId(), metaId, minutos, data: diaActivo(), fim: Date.now() + minutos * 60000, resta: null })) { desenhar(); abrirContagem(); }
   }
 
   function abrirContagem() {
@@ -1274,13 +1381,14 @@
     const ir = (novo) => { mesVisto = novo; desenhar(); window.scrollTo(0, 0); };
     const blocoArea = ([area, nome]) => el("section", { classe: "widget bloco area-" + area },
       el("h2", {}, nome),
-      el("ul", {}, mes.blocos[area].map((linha, n) => {
+      el("ul", {}, mes.blocos[area].map((linha, n, todas) => {
         const caixa = el("input", { type: "checkbox", checked: linha.feito, disabled: !linha.texto.trim(), "aria-label": `${nome}, linha ${n + 1} feita`,
           onchange: () => { linha.feito = caixa.checked; li.classList.toggle("feito", linha.feito); alterarMes(mes); } });
-        const texto = el("input", { type: "text", valor: linha.texto, maxlength: 80, autocomplete: "off", enterkeyhint: "next", "aria-label": `${nome}, linha ${n + 1}`,
+        const texto = el("input", { type: "text", valor: linha.texto, maxlength: 80, autocomplete: "off", enterkeyhint: "next", placeholder: "Acrescentar", "aria-label": `${nome}, linha ${n + 1}`,
           oninput: () => {
             linha.texto = texto.value;
             caixa.disabled = !linha.texto.trim();
+            if (li.nextElementSibling && !caixa.disabled) li.nextElementSibling.hidden = false;
             if (caixa.disabled) { linha.feito = caixa.checked = false; li.classList.remove("feito"); }
             alterarMes(mes);
           },
@@ -1289,7 +1397,8 @@
             const proxima = li.nextElementSibling;
             if (proxima) proxima.querySelector("input[type=text]").focus(); else texto.blur();
           } });
-        const li = el("li", { classe: linha.feito ? "feito" : "" }, el("label", {}, caixa), texto);
+        // Mostra as linhas com texto e mais uma para escrever; a seguinte aparece quando esta tiver texto.
+        const li = el("li", { classe: linha.feito ? "feito" : "", hidden: !linha.texto.trim() && todas.slice(0, n).some((x) => !x.texto.trim()) }, el("label", {}, caixa), texto);
         return li;
       })));
     const pergunta = (chave, rotulo) => {
@@ -1322,14 +1431,18 @@
       cabecalho("Gráficos", "graficos"),
       !(dados.definicoes && dados.metas.length)
         ? el("section", { classe: "vazio" }, el("p", {}, "Importa as tuas metas para veres os teus gráficos."))
-        : [cartaoBalanco(), cartaoClaude(), linhaExportar(), Graficos.painel(dados, diaActivo(), largura)],
+        : [cartaoBalanco(), cartaoClaude(), ...maisGraficos(Graficos.painel(dados, diaActivo(), largura)), linhaExportar()],
     ].flat();
   }
 
-  // Como estás, o que fazer a seguir e porquê. Regras fixas, sem internet.
+  // Os dois primeiros respondem a "como vou"; os outros só quando se pedem.
+  let graficosTodos = false;
+  const maisGraficos = (todos) => graficosTodos || todos.length < 4 ? todos : [...todos.slice(0, 2),
+    el("button", { type: "button", classe: "capsula largo", onclick: () => { graficosTodos = true; desenhar(); } }, `Ver mais ${todos.length - 2} gráficos`)];
+
+  // Como estás e porquê. Regras fixas, sem internet.
   function cartaoBalanco() {
     const h = diaActivo(), b = Organizar.balanco(dados, h), i = b.seguinte;
-    const meta = i && dados.metas.find((m) => m.id === i.metaId);
     // Uma frase por meta, sem repetir o que já está em "A seguir".
     const frases = Organizar.analisar(dados, h, 12)
       .filter((f, n, todas) => f.texto !== "Nada em atraso." && !(i && f.itemId === i.id) && !(f.metaId && todas.slice(0, n).some((o) => o.metaId === f.metaId)))
@@ -1339,14 +1452,6 @@
       el("div", { classe: "veredicto" },
         el("div", { classe: "medidor " + b.tom }, aneis([{ chave: "balanco", fraccao: b.real / 100, cor: "var(--tom)" }], { tamanho: 92, grossura: 9, nome: `${b.real}% do ano` }), el("strong", {}, String(b.real), el("small", {}, "%"))),
         el("div", {}, el("h2", {}, b.titulo), el("p", {}, b.texto))),
-      i && el("div", { classe: "a-seguir " + corDaMeta(meta) },
-        el("a", { href: "#/metas/" + encodeURIComponent(meta.id) }, el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta))),
-          el("span", {}, el("small", { classe: b.dias < 0 ? "atraso" : "" }, `A seguir, ${L.descreverPrazo(i.prazo, h)}`), i.texto), icone("voltar")),
-        el("div", {},
-          el("button", { type: "button", classe: "principal", onclick: () => { if (!dados.contagem) metaDoTempo = meta.id; abrirTempo(); } }, icone("comecar"), "Começar"),
-          el("button", { type: "button", onclick: async () => {
-            if (await marcar(i, true)) avisar("Feito.", ["Anular", () => marcar(dados.itens.find((x) => x.id === i.id), false)]);
-          } }, icone("certo"), "Já fiz"))),
       frases.length > 0 && el("ul", {}, frases.map(({ tom, metaId, texto }) => {
         const dela = metaId && dados.metas.find((m) => m.id === metaId);
         const conteudo = [el("i", { classe: dela ? "simbolo " + corDaMeta(dela) : tom }, icone(dela ? simboloDaMeta(dela) : simbolos[tom])), el("span", {}, texto.replace(/ \([^)]*\):/, ":"))];
@@ -1468,17 +1573,18 @@
         def && opcao("exportar", 3, "Exportar", dados.ultimaCopia ? `Última cópia: ${L.formatarData(dados.ultimaCopia)}` : "Ainda sem cópia",
           { accao: exportar, valor: L.precisaDeCopia(dados.ultimaCopia, hoje()) && "Em falta" }),
         opcao("importar", 1, "Importar", "Substitui tudo o que está na app", { accao: () => $("ficheiro").click() }),
+        opcao("limpar", 6, "Cópias automáticas", "Repor dados de antes", { accao: verCopias }),
         opcao("aparelho", 7, "Guardados só neste aparelho", "Se apagares a app, só os recuperas com um ficheiro exportado")),
       testes && grupo("Modo de teste",
         falta > 0 && opcao("metas", 4, "Contagem a sério", `Até lá, a app trabalha como se fosse ${L.formatarData(def.inicio)}`, { valor: falta === 1 ? "amanhã" : `em ${falta} dias` }),
         opcao("limpar", 5, "Limpar testes", "Tira confirmações e tempos, mantém as metas", { accao: () => confirmar("Limpar testes?",
-          "Todas as confirmações e tempos registados até agora serão apagados, e as caixas do Mês ficam por marcar. Não dá para desfazer.", "Limpar",
-          () => gravar(() => BD.substituirTudo(L.limparTestes(dados)), "Testes limpos.")) })),
+          "Todas as confirmações e tempos registados até agora serão apagados, e as caixas do Mês ficam por marcar. Antes disso, a app guarda uma cópia.", "Limpar",
+          () => gravarComCopia("Antes de limpar os testes", () => BD.substituirTudo(L.limparTestes(dados)), "Testes limpos.")) })),
       def && el("div", { classe: "widget opcoes" },
         opcao("lixo", 8, "Apagar tudo", "Exporta primeiro", { classe: "perigosa", accao: () => confirmar("Apagar tudo?",
-          `Metas, actividades, tempos, meses e perfil serão apagados deste aparelho. ${dados.ultimaCopia ? `A última cópia é de ${L.formatarData(dados.ultimaCopia)}.` : "Ainda não fizeste nenhuma cópia."} Não dá para desfazer.`,
-          "Apagar tudo", () => gravar(BD.apagarTudo, "Tudo apagado.")) })),
-      el("p", { classe: "nota rodape" }, "Metas 2027, versão 10", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
+          `Metas, actividades, tempos, meses e perfil serão apagados deste aparelho. ${dados.ultimaCopia ? `A última cópia é de ${L.formatarData(dados.ultimaCopia)}.` : "Ainda não exportaste nenhum ficheiro."} Fica uma cópia automática neste aparelho, que podes apagar em Cópias automáticas.`,
+          "Apagar tudo", () => gravarComCopia("Antes de apagar tudo", BD.apagarTudo, "Tudo apagado.")) })),
+      el("p", { classe: "nota rodape" }, "Metas 2027, versão 11", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
     ];
   }
 
@@ -1585,6 +1691,7 @@
     dados = d;
     desenhar();
     acompanharContagem();
+    Copias.semanal(d).catch(console.error);
   }).catch((e) => {
     console.error(e);
     $("ecra").textContent = "Não foi possível abrir os dados guardados neste aparelho.";

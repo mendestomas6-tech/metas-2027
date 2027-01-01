@@ -397,6 +397,7 @@
     const positivo = (x) => typeof x === "number" && isFinite(x) && x > 0;
 
     if (!objecto(d) || d.formato !== FORMATO) erro("Este ficheiro não é da app Metas 2027.");
+    if (d.versao > VERSAO) erro("O ficheiro é de uma versão mais recente da app. Actualiza a app e tenta outra vez.");
     if (d.versao !== VERSAO) erro("O ficheiro é de uma versão que esta app não conhece.");
     for (const lista of ["metas", "itens", "emEspera"])
       if (!Array.isArray(d[lista])) erro(`Falta a lista "${lista}" no ficheiro.`);
