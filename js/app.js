@@ -944,7 +944,14 @@
     if (aEntrar || aVerEntrada || Date.now() < entradaDepoisDe || !dados || !Conta.emDia() || ocupado() || localStorage.getItem("metas-entrada") === Conta.email()) return;
     aVerEntrada = true;
     try {
-      for (const x of await Conta.entradas()) {
+      const entradas = await Conta.entradas();
+      if (!entradas.length) {
+        // O plano pode ser posto na conta depois da primeira entrada: procura de 5 em 5 minutos, durante uma semana.
+        const desde = Number(localStorage.getItem("metas-entrada-desde")) || Date.now();
+        localStorage.setItem("metas-entrada-desde", desde);
+        if (Date.now() - desde < 7 * 86400000) { entradaDepoisDe = Date.now() + 300000; return; }
+      }
+      for (const x of entradas) {
         const plano = L.validarDados(x.dados);
         if (plano.modo !== "juntar") continue;
         const agora = L.juntarPlano(await BD.lerTudo(), plano);
@@ -2049,7 +2056,7 @@
         opcao("lixo", 8, "Apagar tudo", "Exporta primeiro", { classe: "perigosa", accao: () => confirmar("Apagar tudo?",
           `Metas, actividades, tempos, meses e perfil serão apagados. ${dados.ultimaCopia ? `A última cópia é de ${L.formatarData(dados.ultimaCopia)}.` : "Ainda não exportaste nenhum ficheiro."} Fica uma cópia automática neste aparelho, que podes apagar em Cópias automáticas.${emTodos()}`,
           "Apagar tudo", () => gravarComCopia("Antes de apagar tudo", BD.apagarTudo, "Tudo apagado.")) })),
-      el("p", { classe: "nota rodape" }, "Metas 2027, versão 14", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
+      el("p", { classe: "nota rodape" }, "Metas 2027, versão 15", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
     ];
   }
 

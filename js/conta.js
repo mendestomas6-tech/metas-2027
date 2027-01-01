@@ -128,7 +128,7 @@ const Conta = (function () {
     const r = await motor.sair({ forcar });
     if (!r.ok) return r;
     await esquecerSessao();
-    localStorage.removeItem("metas-conta"); localStorage.removeItem("metas-entrada");
+    localStorage.removeItem("metas-conta"); localStorage.removeItem("metas-entrada"); localStorage.removeItem("metas-entrada-desde");
     email = ""; motor = null; comProblema = false;
     return r;
   }
