@@ -54,6 +54,10 @@
     try { await BD.guardarAutomaticos("registosRotina", falhas); dados.registosRotina = dados.registosRotina.concat(falhas); } catch (e) { console.error(e); }
   }
 
+  // Só para saber que sessão acabou neste aparelho. Não identifica a pessoa.
+  const aparelho = localStorage.getItem("metas-aparelho") || Math.random().toString(36).slice(2, 10);
+  localStorage.setItem("metas-aparelho", aparelho);
+
   const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const hoje = () => L.hojeEmLuanda();
   // Antes do arranque, a app trabalha como se fosse o primeiro dia.
@@ -723,7 +727,7 @@
     const vazio = !dados.metas.length && !dados.itens.length && !dados.emEspera.length && !dados.meses.length;
     if (vazio) return guardar();
     confirmar("Substituir tudo?",
-      `O ficheiro tem ${novos.metas.length} metas e ${novos.itens.length} marcos e actividades. Os dados que tens agora na app saem, mas ficam numa cópia automática.`,
+      `O ficheiro tem ${novos.metas.length} metas e ${novos.itens.length} marcos e actividades. Os dados que tens agora na app saem, mas ficam numa cópia automática.${emTodos()}`,
       "Substituir", guardar);
   }
 
@@ -850,9 +854,21 @@
     topo.lastElementChild.replaceChildren(...[
       voltar && el("a", { href: voltar, classe: "redondo", "aria-label": "Voltar" }, icone("voltar")),
       el("div", {}, porCima && el("small", {}, porCima), el("h1", {}, titulo)),
-      cena !== "definicoes" && el("a", { href: "#/definicoes", classe: "redondo conta" + (copia ? " com-aviso" : ""),
-        "aria-label": (nome ? `Perfil de ${nome} e definições` : "Perfil e definições") + (copia ? ", falta fazer uma cópia" : "") }, retrato(dados.perfil)),
+      cena !== "definicoes" && el("a", { href: "#/definicoes", classe: "redondo conta", "data-copia": copia && "sim", "data-nome": nome }, retrato(dados.perfil)),
     ].filter(Boolean));
+    mostrarSinal();
+  }
+
+  // Quando está tudo bem, não se vê nada. O sinal da conta passa à frente do da cópia.
+  function mostrarSinal() {
+    const b = document.querySelector("#topo .conta"), s = Conta.sinal(), linha = $("estado-conta");
+    if (linha) linha.textContent = s.texto;
+    if (!b) return;
+    b.classList.toggle("com-aviso", s.nivel === "problema" || (!s.nivel && !!b.dataset.copia));
+    b.classList.toggle("com-espera", s.nivel === "espera");
+    b.querySelectorAll(".sinal").forEach((x) => x.remove());
+    if (s.nivel === "espera") b.append(el("i", { classe: "sinal" }, icone("nuvem")));
+    b.setAttribute("aria-label", (b.dataset.nome ? `Perfil de ${b.dataset.nome} e definições` : "Perfil e definições") + (s.nivel ? `. ${s.texto}` : b.dataset.copia ? ", falta fazer uma cópia" : ""));
   }
 
   function etiquetaEstado(estado) {
@@ -866,9 +882,135 @@
       el("section", { classe: "vazio" },
         el("p", {}, "Ainda não há metas."),
         // navigator.standalone só existe no iPhone e no iPad.
-        navigator.standalone === false && el("p", { classe: "efeito" }, "Estás no Safari. Instala primeiro a app: Partilhar, Adicionar ao ecrã principal. Depois abre-a pelo ícone e importa lá os dados."),
-        el("p", {}, "Importa o teu ficheiro de dados para começar."),
-        botaoImportar("principal"))];
+        navigator.standalone === false && el("p", { classe: "efeito" }, "Estás no Safari. Instala primeiro a app: Partilhar, Adicionar ao ecrã principal. Depois abre-a pelo ícone e começa lá."),
+        el("div", { classe: "botoes empilhados" },
+          navigator.standalone !== false && !Conta.ligada() && el("button", { type: "button", classe: "principal", onclick: entrarNaConta }, "Entrar na conta"),
+          el("button", { type: "button", classe: Conta.ligada() && "principal", onclick: comecarDoZero }, "Criar a primeira meta"),
+          botaoImportar("")))];
+  }
+
+  async function comecarDoZero() {
+    const fim = "2027-12-31", inicio = hoje() > fim ? fim : hoje();
+    if (dados.definicoes || await gravar(() => BD.guardarDefinicoes({ inicio, fim, limiteSemanal: 240 }))) editarMeta(null);
+  }
+
+  function editarLimite() {
+    const horas = el("input", { type: "number", inputmode: "decimal", min: 0.5, max: 80, step: 0.5, required: true, valor: dados.definicoes.limiteSemanal / 60 });
+    formulario("Limite por semana", [campo("Horas", horas, "Conta o tempo das sessões e dos blocos de estudo.")],
+      () => gravar(() => BD.guardarDefinicoes(Object.assign({}, dados.definicoes, { limiteSemanal: Math.round(Number(horas.value) * 60) })), "Guardado."));
+  }
+
+  /* ---------- Conta ---------- */
+
+  const emTodos = () => (Conta.ligada() ? " Vale para todos os aparelhos ligados a esta conta." : "");
+
+  function entrarNaConta() {
+    const email = el("input", { type: "text", autocomplete: "username", autocapitalize: "none", autocorrect: "off", spellcheck: "false", required: true, valor: Conta.email() });
+    const palavra = el("input", { type: "password", autocomplete: "current-password", required: true });
+    const erro = el("p", { classe: "efeito", role: "alert" });
+    formulario("Entrar", [
+      el("p", { classe: "nota" }, "As tuas metas passam a ficar também na tua conta, para as teres em todos os teus aparelhos. Quem gere a base de dados consegue vê-las."),
+      campo("Nome ou email", email), campo("Palavra-passe", palavra), erro,
+      el("p", { classe: "nota" }, "Esqueceste-te? Pede a quem te criou a conta."),
+    ], async () => {
+      erro.textContent = "A ligar…";
+      aEntrar = true;
+      const r = await Conta.entrar(email.value.trim(), palavra.value);
+      if (r.perguntar && r.preparada) { await juntarConta("juntar"); return true; }
+      if (r.perguntar) { decidirConta(r.naConta); return null; }
+      aEntrar = false;
+      if (r.erro) { erro.textContent = r.erro; return false; }
+      await reler();
+      avisar("Conta ligada.");
+      setTimeout(verEntrada, 400);
+      return true;
+    }, null, "Entrar");
+  }
+
+  let aEntrar = false, aVerEntrada = false, entradaDepoisDe = 0;
+  async function juntarConta(modo) {
+    try { await guardarMesPendente(); await Copias.guardar(await BD.lerTudo(), "Antes de entrar na conta"); }
+    catch (e) { console.error(e); aEntrar = false; Conta.cancelar(); avisar("Não foi possível guardar uma cópia. Nada mudou."); return; }
+    avisar("A ligar…");
+    const r = await Conta.decidir(modo);
+    aEntrar = false;
+    await reler();
+    avisar(r.erro || (r.porEnviar ? "Conta ligada. O que falta enviar segue sozinho." : r.igual ? "Conta ligada. Está tudo igual nos dois lados." : "Conta ligada, mas há diferenças. Exporta uma cópia e diz ao Claude."));
+    setTimeout(verEntrada, 400);
+  }
+
+  // Um plano à espera na conta junta-se uma vez, com cópia antes. O que já está feito fica como está.
+  async function verEntrada() {
+    if (aEntrar || aVerEntrada || Date.now() < entradaDepoisDe || !dados || !Conta.emDia() || ocupado() || localStorage.getItem("metas-entrada") === Conta.email()) return;
+    aVerEntrada = true;
+    try {
+      for (const x of await Conta.entradas()) {
+        const plano = L.validarDados(x.dados);
+        if (plano.modo !== "juntar") continue;
+        const agora = L.juntarPlano(await BD.lerTudo(), plano);
+        L.validarDados(L.dadosParaExportar(agora.dados));
+        if ([agora.entram, agora.mudam, agora.saem].some((g) => Object.values(g).some((l) => l.length))) {
+          if (!await gravarComCopia("Antes de juntar o plano", async () => BD.substituirTudo(L.juntarPlano(await BD.lerTudo(), plano).dados), "Plano na app.")) return;
+        }
+        await Conta.fecharEntrada(x);
+      }
+      localStorage.setItem("metas-entrada", Conta.email());
+    } catch (e) { console.error(e); entradaDepoisDe = Date.now() + 60000; } finally { aVerEntrada = false; } // tenta outra vez daqui a um minuto
+  }
+
+  // Este aparelho já tem dados: nada sobe sem a pessoa dizer.
+  function decidirConta(naConta) {
+    let decidido = false;
+    const fazer = (modo) => { decidido = true; fecharJanela(); juntarConta(modo); };
+    abrirJanela(
+      el("h2", { id: "janela-titulo" }, "Juntar os dados à conta?"),
+      el("p", {}, `Este aparelho já tem metas. Juntam-se à conta de ${Conta.email()}? Confirma que a conta é tua.`),
+      el("p", { classe: "nota" }, "Antes disso, a app guarda uma cópia neste aparelho."),
+      el("div", { classe: "botoes empilhados" },
+        el("button", { type: "button", classe: "principal", onclick: () => fazer("juntar") }, "Juntar os dados"),
+        naConta !== false && el("button", { type: "button", classe: "perigo", onclick: () => fazer("usar-conta") }, "Usar só os da conta"),
+        el("button", { type: "button", onclick: fecharJanela }, "Cancelar")));
+    $("janela").addEventListener("close", () => { if (!decidido) { aEntrar = false; Conta.cancelar(); } }, { once: true });
+  }
+
+  function sairDaConta() {
+    const fazer = async (forcar) => {
+      let r;
+      try { await guardarMesPendente(); r = await Conta.sair(forcar); } catch (e) { console.error(e); avisar("Não foi possível sair. Tenta outra vez."); return; }
+      if (!r.ok) {
+        confirmar("Sair e perder alterações?", `Há ${r.porEnviar} por enviar. Se saíres agora, perdem-se. Espera por internet para as enviar.`, "Sair na mesma", () => fazer(true));
+        return;
+      }
+      await Copias.apagarTodas().catch(console.error); // as cópias também são da conta
+      await reler();
+      location.hash = "#/hoje";
+      avisar("Saíste da conta.");
+    };
+    confirmar("Sair da conta?", "As metas, o perfil e as cópias saem deste aparelho. Na conta fica tudo, menos o nome e a fotografia.", "Sair", () => fazer(false));
+  }
+
+  function mudarPalavra() {
+    const nova = el("input", { type: "password", autocomplete: "new-password", minlength: 8, required: true });
+    const erro = el("p", { classe: "efeito", role: "alert" });
+    formulario("Mudar palavra-passe", [campo("Nova palavra-passe", nova, "Pelo menos 8 caracteres. Guarda-a no telemóvel."), erro], async () => {
+      const r = await Conta.mudarPalavra(nova.value);
+      if (r.erro) { erro.textContent = r.erro; return false; }
+      avisar("Palavra-passe mudada.");
+      return true;
+    });
+  }
+
+  function verEstadoDaConta() {
+    const { accao, texto } = Conta.sinal();
+    if (accao === "entrar") return entrarNaConta();
+    if (accao === "ver") {
+      const nomes = Conta.recusados().map(({ lista, id }) => { const x = (dados[lista] || []).find((y) => y.id === id); return x ? x.nome || x.texto || "Registo" : "Registo"; });
+      abrirJanela(el("h2", { id: "janela-titulo" }, "Não foi aceite"), el("p", {}, "Fica só neste aparelho. Abre e volta a guardar, para tentar outra vez."),
+        el("ul", { classe: "do-plano" }, nomes.map((n) => el("li", {}, n))), el("div", { classe: "botoes" }, el("button", { type: "button", classe: "principal", onclick: fecharJanela }, "Fechar")));
+      return;
+    }
+    Conta.tentar();
+    avisar(texto);
   }
 
   function ecraMetas() {
@@ -1513,7 +1655,7 @@
   }
 
   // O fecho fica pendente até se mostrar: se a app estiver fechada, aparece na abertura seguinte.
-  const sessao = (c, minutos, registadoEm) => Object.assign({ id: c.id, metaId: c.metaId, data: c.data, minutos, registadoEm, fechoPendente: true }, c.resultado && { resultado: c.resultado }, c.rotinaId && { rotinaId: c.rotinaId });
+  const sessao = (c, minutos, registadoEm) => Object.assign({ id: c.id, metaId: c.metaId, data: c.data, minutos, registadoEm, fechoPendente: aparelho }, c.resultado && { resultado: c.resultado }, c.rotinaId && { rotinaId: c.rotinaId });
   // Um bloco do plano fica feito quando o tempo contado nesse dia chega ao previsto.
   function registoDaSessao(tempo) {
     const r = tempo && tempo.rotinaId && dados.rotinas.find((x) => x.id === tempo.rotinaId);
@@ -1568,7 +1710,7 @@
   function mostrarFechoPendente() {
     if (!dados || document.hidden || $("janela").open || dados.contagem) return;
     if (document.activeElement && document.activeElement.matches("input:not([type=checkbox]), textarea, select")) return;
-    const tempo = dados.tempos.filter((t) => t.fechoPendente).sort((a, b) => b.registadoEm - a.registadoEm)[0];
+    const tempo = dados.tempos.filter((t) => t.fechoPendente === true || t.fechoPendente === aparelho).sort((a, b) => b.registadoEm - a.registadoEm)[0];
     if (tempo && dados.metas.some((m) => m.id === tempo.metaId)) fecharSessao(tempo);
   }
 
@@ -1884,28 +2026,55 @@
       grupo("Aspecto", el("div", { classe: "escolha", role: "group", "aria-label": "Aspecto" }, opcaoTema("Claro", "claro", "sol"), opcaoTema("Escuro", "escuro", "lua"))),
       def && grupo("Plano",
         opcao("hoje", 1, "Período", null, { valor: `${L.formatarData(def.inicio)} a ${L.formatarData(def.fim)}` }),
-        opcao("relogio", 2, "Limite por semana", null, { valor: L.formatarMinutos(def.limiteSemanal) }),
+        opcao("relogio", 2, "Limite por semana", null, { valor: L.formatarMinutos(def.limiteSemanal), accao: editarLimite }),
         opcao("alerta", 8, "Avisos no Calendário", "Prazos com aviso às 9h", { accao: explicarCalendario })),
+      grupo("Conta", ...(Conta.ligada() ? [
+        el("button", { type: "button", classe: "opcao", onclick: verEstadoDaConta }, el("i", { classe: "simbolo cor-1" }, icone("nuvem")), el("span", {}, Conta.email() || "A tua conta", el("small", { id: "estado-conta" }, Conta.sinal().texto))),
+        opcao("editar", 2, "Mudar palavra-passe", null, { accao: mudarPalavra }),
+        opcao("aparelho", 7, "Sair da conta", "Tira os dados deste aparelho", { accao: sairDaConta }),
+      ] : navigator.standalone === false ? [opcao("nuvem", 1, "Entrar na conta", "Abre primeiro a app pelo ícone do ecrã principal")]
+        : [opcao("nuvem", 1, "Entrar na conta", "O mesmo em todos os teus aparelhos", { accao: entrarNaConta })])),
       grupo("Dados",
         def && opcao("exportar", 3, "Exportar", dados.ultimaCopia ? `Última cópia: ${L.formatarData(dados.ultimaCopia)}` : "Ainda sem cópia",
           { accao: exportar, valor: L.precisaDeCopia(dados.ultimaCopia, hoje()) && "Em falta" }),
         opcao("importar", 1, "Importar", "Um plano junta-se, uma cópia substitui tudo", { accao: () => $("ficheiro").click() }),
         opcao("limpar", 6, "Cópias automáticas", "Repor dados de antes", { accao: verCopias }),
-        opcao("aparelho", 7, "Guardados só neste aparelho", "Se apagares a app, só os recuperas com um ficheiro exportado")),
+        !Conta.ligada() && opcao("aparelho", 7, "Guardados só neste aparelho", "Se apagares a app, só os recuperas com um ficheiro exportado")),
       testes && grupo("Modo de teste",
         falta > 0 && opcao("metas", 4, "Contagem a sério", `Até lá, a app trabalha como se fosse ${L.formatarData(def.inicio)}`, { valor: falta === 1 ? "amanhã" : `em ${falta} dias` }),
         opcao("limpar", 5, "Limpar testes", "Tira confirmações e tempos, mantém as metas", { accao: () => confirmar("Limpar testes?",
-          "Todas as confirmações e tempos registados até agora serão apagados, e as caixas do Mês ficam por marcar. Antes disso, a app guarda uma cópia.", "Limpar",
+          "Todas as confirmações e tempos registados até agora serão apagados, e as caixas do Mês ficam por marcar. Antes disso, a app guarda uma cópia." + emTodos(), "Limpar",
           () => gravarComCopia("Antes de limpar os testes", () => BD.substituirTudo(L.limparTestes(dados)), "Testes limpos.")) })),
       def && el("div", { classe: "widget opcoes" },
         opcao("lixo", 8, "Apagar tudo", "Exporta primeiro", { classe: "perigosa", accao: () => confirmar("Apagar tudo?",
-          `Metas, actividades, tempos, meses e perfil serão apagados deste aparelho. ${dados.ultimaCopia ? `A última cópia é de ${L.formatarData(dados.ultimaCopia)}.` : "Ainda não exportaste nenhum ficheiro."} Fica uma cópia automática neste aparelho, que podes apagar em Cópias automáticas.`,
+          `Metas, actividades, tempos, meses e perfil serão apagados. ${dados.ultimaCopia ? `A última cópia é de ${L.formatarData(dados.ultimaCopia)}.` : "Ainda não exportaste nenhum ficheiro."} Fica uma cópia automática neste aparelho, que podes apagar em Cópias automáticas.${emTodos()}`,
           "Apagar tudo", () => gravarComCopia("Antes de apagar tudo", BD.apagarTudo, "Tudo apagado.")) })),
-      el("p", { classe: "nota rodape" }, "Metas 2027, versão 13", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
+      el("p", { classe: "nota rodape" }, "Metas 2027, versão 14", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
     ];
   }
 
   /* ---------- Navegação ---------- */
+
+  let porReler = false;
+  const ocupado = () => $("janela").open || mesPorGuardar || (document.activeElement && document.activeElement.matches("input:not([type=checkbox]), textarea, select"));
+  async function reler() {
+    dados = await BD.lerTudo();
+    porReler = false;
+    await registarFalhas();
+    desenhar();
+    acompanharContagem();
+  }
+  async function novidades() {
+    porReler = true;
+    if (!dados || ocupado()) return;
+    const novos = await BD.lerTudo();
+    if (ocupado()) return;
+    porReler = false;
+    dados = novos;
+    await registarFalhas();
+    desenhar();
+    acompanharContagem();
+  }
 
   // Muda o ecrã com uma transição suave, onde o browser a souber fazer.
   function transitar(mudar) {
@@ -1972,6 +2141,10 @@
     const aEscrever = document.activeElement && document.activeElement.matches("input, textarea, select");
     if (dados && !$("janela").open && !aEscrever) registarFalhas().then(() => { desenhar(); mostrarFechoPendente(); });
   });
+  /* Chegaram alterações de outro aparelho. Nunca refaz o ecrã a meio de uma escrita ou com uma janela aberta: espera que acabe. */
+  const relerSeFaltar = () => setTimeout(() => { if (porReler && !ocupado()) reler().catch(console.error); }, 700);
+  document.addEventListener("focusout", relerSeFaltar);
+  $("janela").addEventListener("close", relerSeFaltar);
   window.addEventListener("pagehide", () => { guardarMesPendente().catch(() => {}); });
   $("ficheiro").addEventListener("change", (ev) => {
     const f = ev.target.files[0];
@@ -2013,6 +2186,8 @@
     acompanharContagem();
     Copias.semanal(d).catch(console.error);
     mostrarFechoPendente();
+    setInterval(() => { mostrarSinal(); verEntrada(); }, 5000); // alguns sinais só aparecem passado um tempo
+    Conta.iniciar({ aoMudar: () => { novidades().catch(console.error); }, aoEstado: mostrarSinal }).catch(console.error);
   }).catch((e) => {
     console.error(e);
     $("ecra").textContent = "Não foi possível abrir os dados guardados neste aparelho.";
