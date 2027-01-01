@@ -27,7 +27,7 @@
       return { id: m.id, nome: m.nome, curto: m.nome.replace(/\s*\(.+\)$/, ""), peso: m.peso, parte: doAno ? m.peso / doAno : 0,
         cor: CORES[m.ordem >= 1 && m.ordem <= 8 ? m.ordem : 0], pontos: contas.reduce((s, i) => s + i.pontos, 0),
         total: itens.length, feitas: itens.filter((i) => i.feito).length, atrasadas: itens.filter((i) => L.estaAtrasado(i, hoje)).length,
-        feito: L.progressoMeta(contas), previsto: L.progressoPrevisto(contas, hoje), minutos: minutos[m.id] || 0 };
+        feito: L.progressoMeta(contas), previsto: L.progressoPrevisto(contas, hoje), minutos: minutos[m.id] || 0, rotinas7: L.rotinasRecentes(d, hoje, m.id) };
     });
     // Rotinas mês a mês: quantas vezes cabem, quantas foram feitas e quantas já deviam estar.
     const contasDoAno = L.contas(d), doMes = (x, n) => Number(x.slice(5, 7)) === n + 1;
@@ -53,7 +53,7 @@
     const passadas = semanas.filter((s) => s.ate >= inicio && s.de <= hoje);
     return { hoje, inicio, fim, limite: limiteSemanal, rotinas, diasDeRotina: [...new Set((d.registosRotina || []).filter((x) => x.feito).map((x) => x.data))].sort(), metas, meses, semanas,
       feito: L.progressoGlobal(d.metas, L.contas(d)), previsto: L.previstoGlobal(d.metas, L.contas(d), hoje),
-      emDia: metas.filter((m) => !m.atrasadas).length, total: d.itens.length,
+      emDia: metas.filter((m) => L.metaEmDia(d, m.id, hoje)).length, total: d.itens.length,
       feitas: d.itens.filter((i) => i.feito).length, atrasadas: d.itens.filter((i) => L.estaAtrasado(i, hoje)).length,
       minutos: d.tempos.reduce((s, t) => s + t.minutos, 0),
       media: passadas.length ? passadas.reduce((s, x) => s + x.minutos, 0) / passadas.length : 0 };
@@ -281,7 +281,8 @@
         [m.total, "inteiro", `COUNTIF(${T("A")},A${l})`], [m.feitas, "inteiro", `COUNTIFS(${T("A")},A${l},${T("E")},"Sim")`], [m.atrasadas, "inteiro", `COUNTIFS(${T("A")},A${l},${T("H")},"Em atraso")`],
         [m.feito, "percentagem", soma(`${T("E")},"Sim"`, "I")], [m.previsto, "percentagem", soma(`${T("D")},"<"&${HOJE}`, "J")],
         [m.minutos / 1440, "horas", `SUMIF(${H("B")},A${l},${H("C")})/1440`],
-        [m.pontos, "inteiro", `SUMIF(${T("A")},A${l},${T("G")})${mais(`SUMIF(${Ro("A")},A${l},${Ro("H")})`)}`]];
+        [m.pontos, "inteiro", `SUMIF(${T("A")},A${l},${T("G")})${mais(`SUMIF(${Ro("A")},A${l},${Ro("H")})`)}`],
+        ...(ha ? [[m.rotinas7.vezes ? m.rotinas7.feitas / m.rotinas7.vezes : 1, "percentagem"]] : [])];
     });
 
     const DIAS = Array.from({ length: 31 }, (_, n) => n).join(",");
@@ -325,7 +326,7 @@
       S1("Data de referência", diaExcel(hoje), "mudaData"), S1("Limite por semana", r.limite / 1440, "mudaHoras"), [],
       S1("Feito", r.feito, "grandePct", `SUMIFS(${T("I")},${T("E")},"Sim")${mais(`SUM(${Ro("L")})`)}`),
       S1("Previsto até à data", r.previsto, "grandePct", `SUMIFS(${T("I")},${T("D")},"<"&${HOJE})${mais(`SUMPRODUCT(${Ro("J")}*SUMIF(${M("A")},${Ro("A")},${M("C")})/SUMIF(${M("A")},${Ro("A")},${M("J")}))`)}`),
-      S1("Metas em dia", r.emDia, "grandeInteiro", `COUNTIF(${M("F")},0)`),
+      S1("Metas em dia", r.emDia, "grandeInteiro", `SUMPRODUCT((${M("F")}=0)*(INT(${M("G")}*100+0.000001)>=INT(${M("H")}*100+0.000001))${ha ? `*(${M("K")}>=0.8)` : ""})`),
       S1("Tarefas feitas", r.feitas, "grandeInteiro", `COUNTIF(${T("E")},"Sim")`),
       S1("Tarefas por fazer", r.total - r.feitas, "grandeInteiro", `COUNTIF(${T("E")},"Não")`),
       S1("Em atraso", r.atrasadas, "grandeInteiro", `COUNTIF(${T("H")},"Em atraso")`),
@@ -342,7 +343,7 @@
     const nMetas = uM + 1;
     return livro([
       { nome: "Resumo", larguras: [24, 16, 3, 12, 12, 12, 12, 12, 12], linhas: resumo, graficos: [{ de: [3, 2], ate: [10, 21], g: gAno }] },
-      { nome: "Metas", larguras: [44, 9, 12, 10, 10, 11, 10, 10, 10, 9], fixas: P, linhas: [...topo("Metas", "O peso diz quanto cada meta conta no ano."), cabecas(["Meta", "Peso", "Vale no ano", "Tarefas", "Feitas", "Em atraso", "Feito", "Previsto", "Tempo", "Pontos"]), ...metas],
+      { nome: "Metas", larguras: [44, 9, 12, 10, 10, 11, 10, 10, 10, 9, 15], fixas: P, linhas: [...topo("Metas", "O peso diz quanto cada meta conta no ano."), cabecas(["Meta", "Peso", "Vale no ano", "Tarefas", "Feitas", "Em atraso", "Feito", "Previsto", "Tempo", "Pontos", ...(ha ? ["Rotinas, 7 dias"] : [])]), ...metas],
         graficos: [{ de: [0, nMetas], ate: [3, nMetas + 18], g: gMetas }, { de: [3, nMetas], ate: [9, nMetas + 18], g: gPeso }] },
       { nome: "Tarefas", larguras: [40, 48, 13, 14, 9, 14, 10, 13, 13], fixas: P, linhas: [...topo("Tarefas", "Muda Feita para Sim e escreve a data: os gráficos acompanham."), cabecas(colunasT), ...tarefas],
         tabela: { nome: "tblTarefas", ref: `A${P}:I${uT}`, colunas: colunasT },

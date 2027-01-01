@@ -160,6 +160,25 @@ const FabricaBD = (function () {
       if (criou) aoGravar();
     }
 
+    /* "Anular" depois de apagar: volta só o que foi apagado. Com conta, cada registo volta com o que entretanto chegou de outro aparelho,
+       e o que já tiver voltado por si fica como está. */
+    async function repor(apagados) {
+      const ligada = await operar((c) => {
+        const activa = !!c.estado.conta;
+        for (const [nome, registos] of Object.entries(apagados)) for (const r of registos) {
+          if (!activa) { c.lista(nome).add(r).onerror = (ev) => { ev.preventDefault(); ev.stopPropagation(); }; continue; }
+          const f = c.fichas.get(chaveDe(nome, r.id)) || Fusao.fichaNova(nome, r.id);
+          if (c.fichas.has(f.chave) && !f.apagado) continue;
+          const campos = c.fichas.has(f.chave) ? {} : structuredClone(Fusao.separar(nome, r));
+          Fusao.escrever(f, Object.keys(campos), campos, tique(c.estado));
+          mostrar(c, f);
+        }
+        if (activa) c.lista("sinc").put(c.estado);
+        return activa;
+      });
+      if (ligada) aoGravar();
+    }
+
     async function lerTudo() {
       const bd = await abrir();
       const t = bd.transaction([...LISTAS, "geral", "sinc"], "readonly");
@@ -363,7 +382,7 @@ const FabricaBD = (function () {
     };
 
     return {
-      lerTudo, substituirTudo, guardarAutomaticos, sinc,
+      lerTudo, substituirTudo, guardarAutomaticos, repor, sinc,
       guardarDefinicoes: noGeral("definicoes"),
       guardarCopia: noGeral("ultimaCopia"),
       guardarPerfil: noGeral("perfil"),
@@ -389,7 +408,14 @@ const FabricaBD = (function () {
       apagarTudo: () => alterar((lista) => { for (const nome of [...LISTAS, "geral"]) lista(nome).clear(); }),
       guardar: (nome, registo) => alterar((lista) => lista(nome).put(registo)),
       guardarVarios: (nome, registos) => alterar((lista) => { for (const r of registos) lista(nome).put(r); }),
-      mudarItens: (gravar, apagar) => alterar((lista) => { for (const i of gravar) lista("itens").put(i); for (const id of apagar) lista("itens").delete(id); }),
+      // rotinas: { gravar, apagar, registos }, na mesma operação.
+      mudarItens: (gravar, apagar, rotinas = {}) => alterar((lista) => {
+        for (const i of gravar) lista("itens").put(i);
+        for (const id of apagar) lista("itens").delete(id);
+        for (const r of rotinas.gravar || []) lista("rotinas").put(r);
+        for (const id of rotinas.apagar || []) lista("rotinas").delete(id);
+        for (const id of rotinas.registos || []) lista("registosRotina").delete(id);
+      }),
       apagar: (nome, id) => alterar((lista) => lista(nome).delete(id)),
       apagarVarios: (nome, ids) => alterar((lista) => { for (const id of ids) lista(nome).delete(id); }),
       // Apagar uma meta apaga também os seus marcos, actividades, tempos e rotinas.

@@ -299,6 +299,15 @@
     return { certas: certas.sort((a, b) => (ordem(a) < ordem(b) ? -1 : ordem(a) > ordem(b) ? 1 : 0)), livres };
   }
 
+  /* O que falta esta semana numa rotina sem dia certo. "urgente": já só cabe se for feita em todos os dias que restam.
+     Uma semana que começou antes da rotina não é pedida pelo plano, por isso não falta nada. */
+  function faltaNaSemana(v) {
+    const semana = v.vezes && vezesDaRotina(v.rotina).find((x) => v.data >= x.de && v.data <= x.ate);
+    if (!semana) return { faltam: 0, urgente: false };
+    const faltam = Math.max(0, v.vezes - v.feitas), restam = diasEntre(v.data, semana.ate) + 1;
+    return { faltam, urgente: !v.feito && faltam > 0 && faltam >= restam };
+  }
+
   // Num período maior: vezes feitas e pedidas. Rotinas seguidas com o mesmo texto aparecem juntas.
   function rotinasDoPeriodo(d, de, ate) {
     const feitos = diasFeitos(d.registosRotina || []), juntas = new Map();
@@ -313,6 +322,28 @@
     }
     return [...juntas.values()];
   }
+
+  const somarVezes = (lista) => lista.reduce((s, x) => ({ feitas: s.feitas + x.feitas, vezes: s.vezes + x.vezes }), { feitas: 0, vezes: 0 });
+  const daMeta = (d, metaId) => (metaId ? Object.assign({}, d, { rotinas: (d.rotinas || []).filter((r) => r.metaId === metaId) }) : d);
+  // As vezes que já deviam estar feitas nos 7 dias antes de hoje. O dia de hoje e a semana a meio ainda não contam.
+  const rotinasRecentes = (d, hoje, metaId) => somarVezes(rotinasDoPeriodo(daMeta(d, metaId), somarDias(hoje, -7), somarDias(hoje, -1)));
+  // Nesta semana: as que já deviam estar feitas, mais as que já foram feitas antes do prazo.
+  function rotinasDaSemana(d, hoje) {
+    const de = segundaDe(hoje), passadas = de < hoje ? somarVezes(rotinasDoPeriodo(d, de, somarDias(hoje, -1))) : { feitas: 0, vezes: 0 };
+    const adiantadas = somarVezes(rotinasDoPeriodo(d, hoje, somarDias(de, 6))).feitas;
+    return { feitas: passadas.feitas + adiantadas, vezes: passadas.vezes + adiantadas };
+  }
+  const chega = ({ feitas, vezes }) => feitas >= BASTA * vezes - 1e-9;
+  // Um bloco de estudo fica feito com 80% dos minutos.
+  const blocoFeito = (r, minutos) => minutos >= BASTA * r.minutos - 1e-9;
+  // Uma meta está em dia sem tarefas atrasadas, sem estar abaixo do previsto e com 80% das rotinas dos últimos 7 dias.
+  function metaEmDia(d, metaId, hoje) {
+    const itens = contas(d).filter((i) => i.metaId === metaId);
+    return !d.itens.some((i) => i.metaId === metaId && estaAtrasado(i, hoje)) && chega(rotinasRecentes(d, hoje, metaId)) &&
+      percentagem(progressoMeta(itens)) >= percentagem(progressoPrevisto(itens, hoje));
+  }
+  // Pontos acima (ou abaixo) do previsto, com o mesmo arredondamento do gráfico "O meu ano".
+  const diferencaDoPrevisto = (d, hoje) => Math.round((progressoGlobal(d.metas, contas(d)) - previstoGlobal(d.metas, contas(d), hoje)) * 100);
 
   // Os dias que já passaram sem nada marcado. Só nas rotinas com dias certos.
   function falhasPorRegistar(rotinas, registos, hoje) {
@@ -699,6 +730,6 @@
     mesVazio, copiarPorFazer, dadosParaExportar, precisaDeCopia,
     PONTOS_DA_SERIE, datasDaSerie, formatarPontos, calendario,
     limparTestes, validarDados,
-    contas, movimento, falhou, temDias, calha, idDoRegisto, horaDaRotina, vezesDaRotina, textoDaVez, rotinasDoDia, rotinasDoPeriodo, falhasPorRegistar, descreverVezes, mudarDias, juntarPlano,
+    contas, movimento, falhou, temDias, calha, idDoRegisto, horaDaRotina, vezesDaRotina, textoDaVez, rotinasDoDia, faltaNaSemana, rotinasDoPeriodo, rotinasRecentes, rotinasDaSemana, chega, blocoFeito, metaEmDia, diferencaDoPrevisto, falhasPorRegistar, descreverVezes, mudarDias, juntarPlano,
   };
 });

@@ -179,24 +179,30 @@
   }
 
   // Tarefas confirmadas na pré-visualização, prontas a guardar. O que já existe não se repete.
-  function paraGuardar(tarefas, itens, novoId) {
+  // O que se repete guarda-se como uma rotina, tal como no formulário "Preencher à mão".
+  function paraGuardar(tarefas, itens, novoId, rotinas = []) {
     const chave = (i) => `${i.metaId}|${i.prazo}|${simples(i.texto).trim()}`;
     const existentes = new Set(itens.map(chave));
-    const novos = [];
+    const novos = [], novasRotinas = [];
     let repetidas = 0;
+    const mesma = (x, t) => x.metaId === t.metaId && simples(x.texto).trim() === simples(t.texto).trim();
+    const mesmosDias = (a, b) => !!a && a.length === b.length && b.every((n) => a.includes(n));
     for (const t of tarefas) {
-      const serie = t.dias.length > 0;
-      const datas = serie ? L.datasDaSerie(t.prazo, t.ate, t.dias) : [t.prazo];
-      const serieId = serie ? novoId() : null;
-      for (const prazo of datas) {
-        const i = Object.assign({ id: novoId(), metaId: t.metaId, texto: t.texto, tipo: t.tipo, prazo, feito: false, feitoEm: null,
-          pontos: serie ? L.PONTOS_DA_SERIE / datas.length : L.TIPOS[t.tipo].pontos }, serieId ? { serieId } : {});
-        if (existentes.has(chave(i))) { repetidas++; continue; }
-        existentes.add(chave(i));
-        novos.push(i);
+      if (t.dias.length) {
+        if (!L.datasDaSerie(t.prazo, t.ate, t.dias).length) continue;
+        // Conta também uma repetição antiga, das que ficaram guardadas como tarefas soltas.
+        if ([...rotinas, ...novasRotinas].some((r) => mesma(r, t) && mesmosDias(r.dias, t.dias) && r.fim >= t.prazo) ||
+          itens.some((i) => i.serieId && !i.feito && i.prazo >= t.prazo && mesma(i, t))) { repetidas++; continue; }
+        novasRotinas.push({ id: novoId(), metaId: t.metaId, texto: t.texto, inicio: t.prazo, fim: t.ate, dias: [...t.dias],
+          minutos: null, hora: null, bloco: false, contaNoLimite: false, acumula: false, pontos: L.PONTOS_DA_SERIE });
+        continue;
       }
+      const i = { id: novoId(), metaId: t.metaId, texto: t.texto, tipo: t.tipo, prazo: t.prazo, feito: false, feitoEm: null, pontos: L.TIPOS[t.tipo].pontos };
+      if (existentes.has(chave(i))) { repetidas++; continue; }
+      existentes.add(chave(i));
+      novos.push(i);
     }
-    return { novos, repetidas };
+    return { novos, rotinas: novasRotinas, repetidas };
   }
 
   /* ---------- Ida e volta ao Claude ----------
@@ -358,7 +364,7 @@
   }
 
   // Junta o que foi confirmado num só passo: o que gravar, o que apagar e como voltar atrás.
-  function prepararAlteracoes(alteracoes, novos, itens, hoje) {
+  function prepararAlteracoes(alteracoes, novos, itens, hoje, rotinas = []) {
     const actuais = new Map(itens.map((i) => [i.id, i])), mudados = new Map(), apagar = new Set();
     for (const a of alteracoes) for (const id of a.ids) {
       const i = mudados.get(id) || actuais.get(id);
@@ -368,14 +374,19 @@
     }
     for (const id of apagar) mudados.delete(id);
     const gravar = [...mudados.values(), ...novos];
-    return { gravar, apagar: [...apagar], anterior: [...mudados.keys(), ...apagar].map((id) => actuais.get(id)), novos: novos.map((i) => i.id) };
+    return { gravar, apagar: [...apagar], anterior: [...mudados.keys(), ...apagar].map((id) => actuais.get(id)), novos: novos.map((i) => i.id), rotinas };
   }
 
   // Desfaz só o que ainda está como ficou; o que entretanto mudou à mão não é tocado.
-  function anular(feito, itens) {
+  // Uma rotina já marcada como feita também fica.
+  function anular(feito, itens, rotinas = [], registos = []) {
     const agora = new Map(itens.map((i) => [i.id, i]));
     const igual = (id) => JSON.stringify(agora.get(id)) === JSON.stringify(feito.gravar.find((i) => i.id === id));
+    const intacta = (r) => rotinas.some((x) => x.id === r.id && Object.keys(x).length === Object.keys(r).length && Object.keys(r).every((k) => JSON.stringify(x[k]) === JSON.stringify(r[k]))) &&
+      !registos.some((x) => x.rotinaId === r.id && x.feito);
+    const semRotinas = (feito.rotinas || []).filter(intacta).map((r) => r.id);
     return {
+      rotinas: semRotinas, registos: registos.filter((x) => semRotinas.includes(x.rotinaId)).map((x) => x.id),
       gravar: feito.anterior.filter((i) => (feito.apagar.includes(i.id) ? !agora.has(i.id) : agora.has(i.id) && igual(i.id))),
       apagar: feito.novos.filter((id) => agora.has(id) && igual(id)),
     };
@@ -419,8 +430,8 @@
     const feitas = (de, ate) => L.movimento(d).filter((i) => i.feito && i.feitoEm >= de && i.feitoEm <= ate).length;
     const agora = feitas(semana.de, hoje), antes = feitas(L.somarDias(semana.de, -7), L.somarDias(hoje, -7));
     if (agora > 0) junta(300, "bom", null, `${vezes(agora, "coisa feita", "coisas feitas")} esta semana` + (agora > antes && antes > 0 ? `, mais ${agora - antes} do que na anterior pela mesma altura.` : "."));
-    const real = L.percentagem(L.progressoGlobal(d.metas, L.contas(d))), previsto = L.percentagem(L.previstoGlobal(d.metas, L.contas(d), hoje));
-    if (real > previsto) junta(310, "bom", null, `Vais ${vezes(real - previsto, "ponto", "pontos")} à frente do previsto.`);
+    const aFrente = L.diferencaDoPrevisto(d, hoje);
+    if (aFrente > 0) junta(310, "bom", null, `Vais ${vezes(aFrente, "ponto", "pontos")} à frente do previsto.`);
     if (!frases.some((f) => f.tom !== "bom")) junta(200, "bom", null, "Nada em atraso.");
     const doPlano = Object.values(plano).reduce((s, m) => s + m, 0);
     if (doPlano > tempo.total) junta(250, "tempo", null, tempo.total ? `Esta semana: ${L.formatarMinutos(tempo.total)} de ${L.formatarMinutos(doPlano)} planeados.` : `Esta semana pede ${L.formatarMinutos(doPlano)} de trabalho.`);
@@ -441,16 +452,25 @@
     const porFazerJa = L.ordenarItens(d.itens.filter((i) => !i.feito && !L.falhou(i, hoje))), atrasados = porFazerJa.filter((i) => L.estaAtrasado(i, hoje));
     const real = L.percentagem(L.progressoGlobal(d.metas, L.contas(d))), previsto = L.percentagem(L.previstoGlobal(d.metas, L.contas(d), hoje));
     const seguinte = porFazerJa[0] || null;
-    const base = { real, previsto, seguinte, dias: seguinte ? L.diasEntre(hoje, seguinte.prazo) : null };
+    // As rotinas contam-se pelos últimos 7 dias; mostram-se pela semana, que é como se pensa nelas.
+    const sete = L.rotinasRecentes(d, hoje), semana = L.rotinasDaSemana(d, hoje), falham = !L.chega(sete), ha = (d.rotinas || []).length > 0;
+    const [contadas, quando] = semana.vezes ? [semana, "esta semana"] : [sete, "em 7 dias"];
+    const rotinas = contadas.vezes ? `Rotinas: ${contadas.feitas} de ${contadas.vezes} ${quando}` : null;
+    const porFazer = (c) => c.vezes - c.feitas, faltam = porFazer(semana) || porFazer(sete);
+    const aviso = falham ? `${porFazer(semana) ? "Esta semana" : "Nos últimos 7 dias"} ${faltam === 1 ? "ficou" : "ficaram"} ${vezes(faltam, "rotina", "rotinas")} por fazer.` : "";
+    const diferenca = L.diferencaDoPrevisto(d, hoje);
+    const base = { real, previsto, seguinte, rotinas, aviso, dias: seguinte ? L.diasEntre(hoje, seguinte.prazo) : null };
     const diz = (tom, titulo, texto) => Object.assign(base, { tom, titulo, texto });
-    if (!d.itens.length) return diz("inicio", "Sem tarefas", "Junta a primeira no botão +.");
-    if (!seguinte) return diz("bom", "Tudo feito", "Cumpriste todas as metas do ano.");
-    if (atrasados.length) return diz("mau", vezes(atrasados.length, "coisa em atraso", "coisas em atraso"), atrasados.length === 1 ? "Resolve-a e voltas a estar em dia." : "Começa pela mais antiga.");
+    if (!d.itens.length && !ha) return diz("inicio", "Sem tarefas", "Junta a primeira no botão +.");
+    if (!seguinte && (!ha || real >= 100)) return diz("bom", "Tudo feito", "Cumpriste todas as metas do ano.");
+    if (atrasados.length) return diz("mau", vezes(atrasados.length, "coisa em atraso", "coisas em atraso"), falham ? aviso : atrasados.length === 1 ? "Resolve-a e voltas a estar em dia." : "Começa pela mais antiga.");
+    if (falham) return diz("aviso", rotinas, aviso);
     if (!d.tempos.length && !L.movimento(d).some((i) => i.feito)) {
       const marcos = d.itens.filter((i) => i.tipo === "marco").length;
       return diz("inicio", "Pronto para começar", `${vezes(marcos, "marco", "marcos")} em ${vezes(d.metas.length, "meta", "metas")}, até Dezembro.`);
     }
-    if (real > previsto) return diz("bom", "Vais à frente", `${vezes(real - previsto, "ponto", "pontos")} acima do previsto para hoje.`);
+    if (diferenca > 0) return diz("bom", "Vais à frente", `${vezes(diferenca, "ponto", "pontos")} acima do previsto para hoje.`);
+    if (diferenca < 0) return diz("aviso", `${vezes(-diferenca, "ponto", "pontos")} atrás`, "Nada em atraso, mas abaixo do previsto para hoje.");
     return diz("bom", "Estás em dia", "Nada em atraso. Continua assim.");
   }
 

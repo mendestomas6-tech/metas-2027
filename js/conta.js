@@ -58,13 +58,22 @@ const Conta = (function () {
 
   const esquecerSessao = () => cliente.auth.signOut({ scope: "local" }).catch(() => {});
 
+  // Distingue o que a pessoa pode corrigir (nome, internet) do que não depende dela (o serviço).
+  function porqueNaoEntrou(error) {
+    if (error.code === "invalid_credentials" || error.status === 400) return "Nome ou palavra-passe errados.";
+    if (error.status === 429) return "Demasiadas tentativas. Espera um pouco.";
+    if (navigator.onLine === false) return "Sem internet.";
+    if (error.name === "AuthRetryableFetchError" && !error.status) return "Sem ligação ao serviço. Vê a internet e tenta outra vez.";
+    return "O serviço não respondeu. Tenta daqui a pouco.";
+  }
+
   /* Devolve { ok }, { perguntar, naConta } ou { erro } com uma frase para a pessoa. */
   async function entrar(endereco, palavra) {
     let id;
     try {
       await abrirCliente();
       const { data, error } = await cliente.auth.signInWithPassword({ email: enderecoDe(endereco), password: palavra });
-      if (error) return { erro: error.code === "invalid_credentials" || error.status === 400 ? "Nome ou palavra-passe errados." : error.status === 429 ? "Demasiadas tentativas. Espera um pouco." : "Sem ligação. Tenta outra vez." };
+      if (error) return { erro: porqueNaoEntrou(error) };
       id = data.user.id;
       const { conta } = await BD.sinc.estado();
       if (conta && conta !== id) { await esquecerSessao(); return { erro: "Este aparelho está ligado a outra conta. Sai dela primeiro." }; }

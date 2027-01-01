@@ -95,7 +95,7 @@ const Graficos = (function () {
       const itens = d.itens.filter((i) => i.metaId === m.id), contas = L.contas(d).filter((i) => i.metaId === m.id);
       return { m, p: L.percentagem(L.progressoMeta(contas)), previsto: L.percentagem(L.progressoPrevisto(contas, hoje)), feitos: itens.filter((i) => i.feito).length, total: itens.length, proximo: L.proximaAccao(itens, hoje) };
     });
-    const emDia = linhas.filter(({ m }) => !d.itens.some((i) => i.metaId === m.id && L.estaAtrasado(i, hoje))).length;
+    const emDia = linhas.filter(({ m }) => L.metaEmDia(d, m.id, hoje)).length;
     return cartao({ titulo: "Metas em dia", valor: emDia, unidade: ` de ${linhas.length}`, nota: linhas.some((l) => l.previsto > 0) ? "O traço marca onde devias estar hoje." : null },
       el("div", {}, linhas.map(({ m, p, previsto, feitos, total, proximo }) => {
         const cheio = el("span"), marca = el("i");
