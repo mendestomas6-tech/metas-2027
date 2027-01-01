@@ -531,7 +531,7 @@
 
   /* ---------- Calendário do iPhone (formato iCalendar) ---------- */
 
-  function calendario(metas, itens, agora, rotinas = [], hoje = "") {
+  function calendario(metas, itens, agora, rotinas = [], hoje = "", alarmeNasRotinas = true) {
     const texto = (t) => t.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
     const dia = (d) => d.replace(/-/g, "");
     // Cada linha tem no máximo 75 bytes; as maiores continuam na seguinte.
@@ -572,7 +572,7 @@
           `DTSTAMP:${agora.toISOString().replace(/[-:]|\.\d+/g, "")}`,
           `DTSTART:${dia(primeira)}T${hora.replace(":", "")}00`, `DURATION:PT${r.minutos || 15}M`, `RRULE:${regra};UNTIL=${dia(r.fim)}T235959`,
           `SUMMARY:${texto(r.texto)}`, `DESCRIPTION:${texto(nomes.get(r.metaId) || "")}`,
-          "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${texto(r.texto)}`, "TRIGGER:PT0M", "END:VALARM", "END:VEVENT");
+          ...(alarmeNasRotinas ? ["BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${texto(r.texto)}`, "TRIGGER:PT0M", "END:VALARM"] : []), "END:VEVENT");
       }
     }
     linhas.push("END:VCALENDAR");

@@ -866,6 +866,8 @@
   function mostrarSinal() {
     const b = document.querySelector("#topo .conta"), s = Conta.sinal(), linha = $("estado-conta");
     if (linha) linha.textContent = s.texto;
+    const avisos = document.querySelector(".linha-avisos b"); // a conta só fica pronta depois do primeiro desenho
+    if (avisos) avisos.textContent = estadoDosAvisos();
     if (!b) return;
     b.classList.toggle("com-aviso", s.nivel === "problema" || (!s.nivel && !!b.dataset.copia));
     b.classList.toggle("com-espera", s.nivel === "espera");
@@ -2080,7 +2082,7 @@
   }
 
   const enviarParaCalendario = () =>
-    entregarFicheiro(new File([L.calendario(dados.metas, dados.itens, new Date(), dados.rotinas, hoje())], "metas-2027.ics", { type: "text/calendar" }));
+    entregarFicheiro(new File([L.calendario(dados.metas, dados.itens, new Date(), dados.rotinas, hoje(), Notificacoes.situacao() !== "ligado")], "metas-2027.ics", { type: "text/calendar" }));
 
   async function exportar() {
     const conteudo = JSON.stringify(L.dadosParaExportar(dados), null, 2);
@@ -2103,8 +2105,65 @@
       valor && el("b", {}, valor), accao && icone("voltar"));
   const grupo = (titulo, ...linhas) => el("section", { classe: "grupo" }, el("h2", {}, titulo), el("div", { classe: "widget opcoes" }, linhas));
 
+  const estadoDosAvisos = () => ({ ligado: Notificacoes.emPausa(dados) ? "Em pausa" : "Ligados", recusado: "Bloqueados" })[Notificacoes.situacao()] || "Desligados";
+
+  /* Tudo sobre avisos numa só janela. O pedido de autorização só aparece ao tocar no interruptor. */
+  function verAvisos(recado = "") {
+    const s = Notificacoes.situacao(), ligado = s === "ligado", { manha, noite } = Notificacoes.preferencias();
+    const estado = el("p", { classe: "efeito", role: "status" }, recado);
+    const aberta = () => $("janela").open && estado.isConnected;
+    const refazer = (texto) => { if (aberta()) verAvisos(texto); desenhar(); };
+    const interruptor = el("input", { type: "checkbox", role: "switch", checked: ligado, onchange: async () => {
+      const ligar = interruptor.checked;
+      interruptor.disabled = true;
+      estado.textContent = ligar ? "A ligar…" : "A desligar…";
+      const r = await (ligar ? Notificacoes.ligar() : Notificacoes.desligar());
+      refazer(r.erro || "");
+    } });
+    // A roda das horas muda muitas vezes seguidas: guarda quando parar.
+    let espera = 0;
+    const hora = (nome, rotulo, valor, de, ate) => {
+      const entrada = el("input", { type: "time", min: de, max: ate, required: true, valor, onchange: () => {
+        clearTimeout(espera);
+        espera = setTimeout(async () => {
+          const pedida = entrada.value || valor, certa = pedida < de ? de : pedida > ate ? ate : pedida;
+          entrada.value = certa;
+          const r = await Notificacoes.mudarHoras({ [nome]: certa });
+          estado.textContent = r.erro || (certa !== pedida ? `Aqui, só entre as ${de} e as ${ate}.` : "Guardado.");
+        }, 700);
+      } });
+      return el("label", { classe: "hora-aviso" }, rotulo, entrada);
+    };
+    const teste = el("button", { type: "button", onclick: async () => {
+      teste.disabled = true;
+      estado.textContent = "A enviar…";
+      const r = await Notificacoes.testar();
+      estado.textContent = r.erro || "Enviado. Se não aparecer, vê se tens um modo de concentração ligado.";
+      teste.disabled = false;
+    } }, "Enviar aviso de teste");
+    const passo = (...linhas) => linhas.map((t) => el("li", {}, t));
+    const corpo = {
+      "instalar": [el("p", {}, "No iPhone, os avisos só funcionam com a app no ecrã principal."),
+        el("ol", { classe: "passos-avisos" }, passo("Toca em Partilhar.", "Escolhe Adicionar ao ecrã principal.", "Abre a app pelo ícone, entra na conta e volta aqui."))],
+      "sem-suporte": [el("p", {}, navigator.standalone ? "Actualiza o iPhone em Definições, Geral, Actualização de software." : "Este navegador não recebe avisos.")],
+      "sem-conta": [el("p", {}, "Entra na tua conta para receberes avisos."), el("button", { type: "button", classe: "principal", onclick: entrarNaConta }, "Entrar na conta")],
+      "recusado": [el("p", {}, "Estão bloqueados no iPhone. Para os receberes:"),
+        el("ol", { classe: "passos-avisos" }, passo("Abre as Definições do iPhone.", "Toca em Notificações e depois em Metas 2027.", "Liga Permitir notificações e volta aqui."))],
+    }[s] || [
+      el("label", { classe: "interruptor" }, el("span", {}, "Receber avisos", el("small", {}, ligado ? "Neste aparelho" : "O iPhone pede autorização. Toca em Permitir.")), interruptor),
+      ligado && el("div", { classe: "horas-avisos" }, hora("manha", "Manhã", manha, "07:00", "12:00"), hora("noite", "Noite", noite, "17:00", "21:30")),
+      el("p", { classe: "nota" }, ligado && Notificacoes.emPausa(dados) ? "Em pausa. Voltam quando marcares alguma coisa." : "Normalmente 2 por dia, no máximo 3. Nunca mostram nomes de metas."),
+      ligado && teste];
+    abrirJanela(
+      el("h2", { id: "janela-titulo" }, "Avisos"),
+      el("div", { classe: "avisos" }, corpo.filter(Boolean), estado),
+      el("div", { classe: "botoes" },
+        el("button", { type: "button", onclick: explicarCalendario }, "Calendário"),
+        el("button", { type: "button", classe: s !== "sem-conta" && "principal", onclick: fecharJanela }, "Fechar")));
+  }
+
   const explicarCalendario = () => abrirJanela(
-    el("h2", { id: "janela-titulo" }, "Avisos no Calendário"),
+    el("h2", { id: "janela-titulo" }, "Prazos no Calendário"),
     el("p", {}, "Cria um ficheiro com o que está por fazer. O Calendário avisa às 9h do dia e, nos marcos, também na véspera."),
     el("p", { classe: "nota" }, "Guarda-o num calendário só para isto. Se mudares prazos, apaga esse calendário e repete."),
     el("div", { classe: "botoes" }, el("button", { type: "button", onclick: fecharJanela }, "Cancelar"),
@@ -2135,14 +2194,14 @@
         : [opcao("nuvem", 1, "Entrar na conta", "O mesmo em todos os teus aparelhos", { accao: entrarNaConta })])),
       grupo("Plano e dados",
         def && opcao("relogio", 2, "Limite por semana", null, { valor: L.formatarMinutos(def.limiteSemanal), accao: editarLimite }),
-        def && opcao("alerta", 8, "Avisos no Calendário", null, { accao: explicarCalendario }),
+        def && opcao("sino", 8, "Avisos", null, { accao: () => verAvisos(), valor: estadoDosAvisos(), classe: "linha-avisos" }),
         opcao("exportar", 3, "Cópias e ficheiros", null, { valor: def && L.precisaDeCopia(dados.ultimaCopia, hoje()) && "Em falta", accao: () => { location.hash = "#/dados"; } })),
       testes && grupo("Modo de teste",
         falta > 0 && opcao("metas", 4, "Contagem a sério", `Até lá, a app trabalha como se fosse ${L.formatarData(def.inicio)}`, { valor: falta === 1 ? "amanhã" : `em ${falta} dias` }),
         opcao("limpar", 5, "Limpar testes", "Tira confirmações e tempos, mantém as metas", { accao: () => confirmar("Limpar testes?",
           "Todas as confirmações e tempos registados até agora serão apagados, e as caixas do Mês ficam por marcar. Antes disso, a app guarda uma cópia." + emTodos(), "Limpar",
           () => gravarComCopia("Antes de limpar os testes", () => BD.substituirTudo(L.limparTestes(dados)), "Testes limpos.")) })),
-      el("p", { classe: "nota rodape" }, def && `Plano de ${L.formatarData(def.inicio)} a ${L.formatarData(def.fim)}`, def && el("br"), "Metas 2027, versão 17", el("br"), "Relevo: U.S. Geological Survey, por Mapzen/AWS", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
+      el("p", { classe: "nota rodape" }, def && `Plano de ${L.formatarData(def.inicio)} a ${L.formatarData(def.fim)}`, def && el("br"), "Metas 2027, versão 18", el("br"), "Relevo: U.S. Geological Survey, por Mapzen/AWS", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
     ];
   }
 
@@ -2195,6 +2254,7 @@
 
   function desenhar() {
     const [, ecra = "hoje", id] = location.hash.split("/");
+    Notificacoes.agendar();
     Graficos.esconderDica();
     const foco = document.activeElement && document.activeElement.id;
     const conteudo =
@@ -2283,6 +2343,8 @@
       porActualizar = false;
       location.reload();
     };
+    // Tocaram num aviso com a app já aberta. Se estiverem a escrever, fica onde está.
+    navigator.serviceWorker.addEventListener("message", (ev) => { if (ev.data && ev.data.abrir && dados && !ocupado()) location.hash = ev.data.abrir; });
     navigator.serviceWorker.addEventListener("controllerchange", () => { porActualizar = jaInstalada; actualizar(); });
     navigator.serviceWorker.register("sw.js").then((registo) => {
       document.addEventListener("visibilitychange", () => { if (document.hidden) actualizar(); else registo.update().catch(() => {}); });
@@ -2297,9 +2359,10 @@
     await registarFalhas();
     desenhar();
     acompanharContagem();
+    Notificacoes.iniciar({ dados: () => dados, aoPerder: () => avisar("Os avisos pararam neste aparelho.", ["Ligar", () => verAvisos()]) });
     Copias.semanal(d).catch(console.error);
     mostrarFechoPendente();
-    setInterval(() => { mostrarSinal(); verEntrada(); }, 5000); // alguns sinais só aparecem passado um tempo
+    setInterval(() => { mostrarSinal(); verEntrada(); Notificacoes.bater(); }, 5000); // alguns sinais só aparecem passado um tempo
     Conta.iniciar({ aoMudar: () => { novidades().catch(console.error); }, aoEstado: mostrarSinal }).catch(console.error);
   }).catch((e) => {
     console.error(e);

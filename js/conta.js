@@ -127,6 +127,7 @@ const Conta = (function () {
   async function sair(forcar) {
     const r = await motor.sair({ forcar });
     if (!r.ok) return r;
+    await Notificacoes.esquecer().catch(console.error); // precisa da sessão ainda aberta
     await esquecerSessao();
     localStorage.removeItem("metas-conta"); localStorage.removeItem("metas-entrada"); localStorage.removeItem("metas-entrada-desde");
     email = ""; motor = null; comProblema = false;
@@ -152,5 +153,5 @@ const Conta = (function () {
     return { nivel: ha > 3000 && e.porEnviar ? "espera" : null, texto: e.porEnviar ? `A enviar, ${falta}` : "A ligar" };
   }
 
-  return { iniciar, entrar, decidir, cancelar, sair, mudarPalavra, entradas, fecharEntrada, emDia: () => !!actual.conta && actual.tipo === "guardado", sinal, tentar: () => motor.acordar(), ligada: () => !!actual.conta, email: () => email, recusados: () => actual.recusados };
+  return { iniciar, entrar, decidir, cancelar, sair, mudarPalavra, entradas, fecharEntrada, emDia: () => !!actual.conta && actual.tipo === "guardado", sinal, tentar: () => motor.acordar(), ligada: () => !!actual.conta, cliente: () => cliente, email: () => email, recusados: () => actual.recusados };
 })();

@@ -741,3 +741,14 @@ main > .escolha { background: var(--w-vazio); }
   .lista-topo .outros { display: none; }
   .topo h1 { font-size: 28px; }
 }
+
+/* Avisos, nas Definições */
+.avisos .interruptor { margin-top: 0; }
+.horas-avisos { margin-bottom: 12px; }
+.hora-aviso { display: flex; align-items: center; justify-content: space-between; min-height: 52px; border-top: .5px solid var(--linha); }
+.hora-aviso input { -webkit-appearance: none; appearance: none; min-width: 84px; min-height: 44px; padding: 6px 12px; border: 1.5px solid transparent; border-radius: 12px; background: var(--w-cinza); color: inherit; font: inherit; text-align: center; }
+.hora-aviso input:focus { outline: 0; border-color: var(--accao); }
+.avisos > button { width: 100%; min-height: 50px; margin-top: 16px; border-radius: 25px; }
+.avisos .efeito:not(:empty) { margin-top: 12px; }
+.passos-avisos { margin: 10px 0 0; padding-left: 22px; line-height: 1.5; }
+.avisos .interruptor + .nota { margin-top: 10px; }

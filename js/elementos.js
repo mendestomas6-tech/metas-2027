@@ -33,6 +33,7 @@ const Elementos = (function () {
     mes: "M7 4h12v16H7zM7 8H5M7 12H5M7 16H5M10.5 9H16M10.5 12.5H16M10.5 16H14",
     graficos: "M4 20h16M7 20v-6M12 20V5M17 20v-9",
     alerta: "M12 4.5 20.5 19h-17zM12 10v4M12 16.6v.1",
+    sino: "M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 1.500h-15zM10 20.500h4",
     certo: "M5.5 12.5l4 4 9-9.5",
     definicoes: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4M9 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4",
     voltar: "M14.5 5.5 8 12l6.5 6.5",
