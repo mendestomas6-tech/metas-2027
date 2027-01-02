@@ -93,15 +93,15 @@ const Graficos = (function () {
   function progressoPorMeta(d, hoje) {
     const linhas = L.ordenarMetas(d.metas, d.itens, hoje).map((m) => {
       const itens = d.itens.filter((i) => i.metaId === m.id), contas = L.contas(d).filter((i) => i.metaId === m.id);
-      return { m, p: L.percentagem(L.progressoMeta(contas)), previsto: L.percentagem(L.progressoPrevisto(contas, hoje)), feitos: itens.filter((i) => i.feito).length, total: itens.length, proximo: L.proximaAccao(itens, hoje) };
+      return { m, p: L.percentagem(L.progressoMeta(contas)), previsto: L.percentagem(L.progressoPrevisto(contas, hoje)), feitos: itens.filter((i) => i.feito).length, total: itens.length, proximo: L.proximaAccao(itens, hoje), atrasos: L.atrasos(d, hoje, m.id).length };
     });
     const emDia = linhas.filter(({ m }) => L.metaEmDia(d, m.id, hoje)).length;
     return cartao({ titulo: "Metas em dia", valor: emDia, unidade: ` de ${linhas.length}`, nota: linhas.some((l) => l.previsto > 0) ? "O traço marca onde devias estar hoje." : null },
-      el("div", {}, linhas.map(({ m, p, previsto, feitos, total, proximo }) => {
+      el("div", {}, linhas.map(({ m, p, previsto, feitos, total, proximo, atrasos }) => {
         const cheio = el("span"), marca = el("i");
         cheio.style.width = p + "%";
         marca.style.left = previsto + "%";
-        return comDica(el("div", { classe: "barra-meta " + corDaMeta(m) }, el("span", { classe: "nome" }, m.nome.replace(/\s*\(.+\)$/, ""), proximo && el("small", { classe: L.estaAtrasado(proximo, hoje) ? "atraso" : "" }, L.estaAtrasado(proximo, hoje) ? "em atraso" : "até " + L.formatarData(proximo.prazo))),
+        return comDica(el("div", { classe: "barra-meta " + corDaMeta(m) }, el("span", { classe: "nome" }, m.nome.replace(/\s*\(.+\)$/, ""), (atrasos > 0 || proximo) && el("small", { classe: atrasos ? "atraso" : "" }, atrasos ? `${atrasos} em atraso` : "até " + L.formatarData(proximo.prazo))),
           el("div", { classe: "calibre" }, el("div", { classe: "barra" }, cheio), previsto > 0 && marca), el("strong", {}, p + "%")),
         m.nome, [`Feito: ${p}%`, `Previsto: ${previsto}%`, `${feitos} de ${total} itens`]);
       })),

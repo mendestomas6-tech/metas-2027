@@ -661,7 +661,6 @@ small, .nota { font-size: var(--l15); line-height: var(--a20); }
 .w-lista { padding: 8px 16px 4px; }
 .lista-topo { min-height: 44px; }
 .lista-topo h2 { font-size: var(--l22); line-height: var(--a28); font-weight: 700; }
-.lista-topo .outros { font-size: var(--l13); font-weight: 400; white-space: nowrap; }
 .ver-tudo { margin-left: auto; min-height: 44px; padding: 0 0 0 12px; background: none; border-radius: 0; color: var(--t-azul); font-size: var(--l15); font-weight: 400; white-space: nowrap; }
 .tarefas input { width: 24px; height: 24px; border-width: 1.5px; }
 .tarefas label { height: 50px; width: 44px; margin-right: 0; }
@@ -750,7 +749,6 @@ main > .escolha { background: var(--w-vazio); }
 
 /* iPhone SE de 320 pontos */
 @media (max-width: 359px) {
-  .lista-topo .outros { display: none; }
   .topo h1 { font-size: 28px; }
 }
 
@@ -781,7 +779,6 @@ html:has(.baixo) { scroll-padding-top: calc(98px + env(safe-area-inset-top)); }
 
 /* Letra maior: o que tem medida fixa não cresce na altura, e o que pode passa para duas linhas. */
 :is(.medida, .medidor, .tempos) small { line-height: 20px; }
-.lista-topo .outros { min-width: 0; white-space: normal; }
 .lista-topo #ver-dias { flex: none; }
 .com-roda .legenda span { overflow-wrap: anywhere; }
 @media (max-width: 359px) { .opcao b { font-size: min(var(--l17), 20px); } }
@@ -790,3 +787,13 @@ html:has(.baixo) { scroll-padding-top: calc(98px + env(safe-area-inset-top)); }
 .lista-topo:has(> .setas) { flex-wrap: wrap; row-gap: 0; }
 .lista-topo:has(> .setas) > .setas { margin-left: auto; }
 .lista-topo:has(> .setas) > .em-atraso { order: 3; flex: 0 0 100%; margin: -4px 0 6px; }
+
+/* Em atraso: âmbar, entre o que fazer agora e a lista do dia. */
+.w-atrasos { margin-bottom: 12px; }
+.w-atrasos .em-atraso { font-size: var(--l17); }
+.w-lista.w-atrasos .tarefas small.atraso { color: var(--t-ambar); }
+#janela .tarefas { margin: 4px 0 8px; }
+.escolher-dia { margin-top: 14px; }
+/* Ecrã estreito ou letra maior: "Ver todos" desce e a nota parte em duas linhas, em vez de saírem do cartão. */
+.w-atrasos .lista-topo { flex-wrap: wrap; }
+@media (max-width: 359px) { .w-atrasos .tarefas small.atraso { max-width: 4.6em; white-space: normal; text-align: right; line-height: 1.2; } }

@@ -89,9 +89,12 @@
     return avisos.sort((a, b) => a.minuto - b.minuto);
   }
 
+  // O dia em que marcou, que num atraso não é o dia a que a rotina pertence.
+  const diaDaMarca = (x) => x.feitoEm || x.data;
+
   // O último dia em que marcou alguma coisa ou contou tempo. Ligar os avisos também conta.
   function ultimaMarca(dados, ligadoEm, hoje) {
-    return [ligadoEm, ...(dados.registosRotina || []).filter((x) => x.feito).map((x) => x.data), ...dados.itens.filter((i) => i.feito).map((i) => i.feitoEm), ...(dados.tempos || []).map((t) => t.data)]
+    return [ligadoEm, ...(dados.registosRotina || []).filter((x) => x.feito).map(diaDaMarca), ...dados.itens.filter((i) => i.feito).map((i) => i.feitoEm), ...(dados.tempos || []).map((t) => t.data)]
       .filter((d) => d && d <= hoje).sort().pop() || hoje;
   }
 
@@ -115,7 +118,7 @@
     return lista;
   }
 
-  const temMarcaEm = (d, dia) => (d.registosRotina || []).some((x) => x.feito && x.data === dia) || d.itens.some((i) => i.feito && i.feitoEm === dia) || (d.tempos || []).some((t) => t.data === dia);
+  const temMarcaEm = (d, dia) => (d.registosRotina || []).some((x) => x.feito && diaDaMarca(x) === dia) || d.itens.some((i) => i.feito && i.feitoEm === dia) || (d.tempos || []).some((t) => t.data === dia);
 
   // Para as Definições: "em pausa" quando passaram mais de 13 dias sem marcar nada.
   const emPausa = (L, dados, hoje, ligadoEm) => L.diasEntre(ultimaMarca(dados, ligadoEm, hoje), hoje) > AUSENCIA[AUSENCIA.length - 1];

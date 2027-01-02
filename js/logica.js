@@ -86,11 +86,10 @@
 
   /* ---------- Progresso e estados ---------- */
 
-  // O que se repete não acumula: uma falha fica como falha e segue-se em frente.
-  function estaAtrasado(item, hoje) {
-    return !item.feito && item.prazo < hoje && !item.serieId && !item.rotina;
-  }
-  const falhou = (item, hoje) => !item.feito && item.prazo < hoje && !!item.serieId;
+  // O que não se faz no dia fica em atraso até ser feito. O que se repete só conta desde o início do plano.
+  const ATRASOS_DESDE = "2027-01-01";
+  const falhou = (item, hoje) => !item.feito && item.prazo < hoje && !!(item.serieId || item.rotina) && item.prazo < ATRASOS_DESDE;
+  const estaAtrasado = (item, hoje) => !item.feito && item.prazo < hoje && !falhou(item, hoje);
 
   // Fracção de 0 a 1: pontos feitos / total de pontos.
   function progressoMeta(itens) {
@@ -215,13 +214,16 @@
   /* ---------- Rotinas ---------- */
 
   /* Uma rotina tem dias certos ("dias", 0 = domingo, ou "cadaDias", a contar do início) ou só "vezesPorSemana".
-     O que foi feito está nos registos: { id, rotinaId, data, feito }. */
+     O que foi feito está nos registos: { id, rotinaId, data, feito, feitoEm }. "data" é o dia pedido e "feitoEm" o dia em que foi feita. */
   const BASTA = 0.8; // com 80% das vezes, a rotina vale os pontos todos
   const temDias = (r) => Boolean(r.dias || r.cadaDias);
   const naRotina = (r, d) => d >= r.inicio && d <= r.fim;
   const calha = (r, d) => naRotina(r, d) && (r.cadaDias ? diasEntre(r.inicio, d) % r.cadaDias === 0 : r.dias.includes(diaDaSemana(d)));
   const idDoRegisto = (r, d) => `${r.id}-${d}`;
   const horaDaRotina = (r, d) => (r.horas && r.horas[diaDaSemana(d)]) || r.hora || null;
+  // Os registos antigos só têm "data".
+  const feitoEm = (registo) => registo.feitoEm || registo.data;
+  const registoDaRotina = (r, data, feito, hoje) => ({ id: idDoRegisto(r, data), rotinaId: r.id, data, feito, feitoEm: feito ? hoje : null, quando: Date.now() });
   const segundaDe = (d) => somarDias(fimDaSemana(d), -6);
 
   // As vezes que o plano pede, por ordem. Por semana, contam as semanas que começam dentro da rotina.
@@ -237,9 +239,10 @@
     return vezes;
   }
 
+  // Por rotina: dia pedido -> dia em que foi feita.
   function diasFeitos(registos) {
     const feitos = new Map();
-    for (const x of registos) if (x.feito) { if (!feitos.has(x.rotinaId)) feitos.set(x.rotinaId, new Set()); feitos.get(x.rotinaId).add(x.data); }
+    for (const x of registos) if (x.feito) { if (!feitos.has(x.rotinaId)) feitos.set(x.rotinaId, new Map()); feitos.get(x.rotinaId).set(x.data, feitoEm(x)); }
     return feitos;
   }
 
@@ -248,11 +251,11 @@
   function itensDasRotinas(rotinas, registos) {
     const feitos = diasFeitos(registos), todos = [];
     for (const r of rotinas) {
-      const vezes = r.pontos > 0 ? vezesDaRotina(r) : [];
-      const porUsar = [...(feitos.get(r.id) || [])].sort();
+      const vezes = vezesDaRotina(r), dias = feitos.get(r.id) || new Map();
+      const porUsar = [...dias.keys()].sort();
       const itens = vezes.map((v, n) => {
-        const k = porUsar.findIndex((d) => d >= v.de && d <= v.ate), feitoEm = k < 0 ? null : porUsar.splice(k, 1)[0];
-        return { id: `${r.id}#${n}`, metaId: r.metaId, texto: r.texto, tipo: "rotina", rotina: true, prazo: v.ate, pontos: r.pontos / vezes.length, feito: !!feitoEm, feitoEm };
+        const k = porUsar.findIndex((d) => d >= v.de && d <= v.ate), quando = k < 0 ? null : dias.get(porUsar.splice(k, 1)[0]);
+        return { id: `${r.id}#${n}`, metaId: r.metaId, texto: r.texto, tipo: "rotina", rotina: true, prazo: v.ate, pontos: r.pontos / vezes.length, feito: !!quando, feitoEm: quando };
       });
       let resta = r.pontos;
       for (const i of itens.filter((x) => x.feito).sort((a, b) => (a.feitoEm < b.feitoEm ? -1 : 1))) {
@@ -276,7 +279,7 @@
   // As tarefas e cada vez que uma rotina foi feita, para saber em que dias houve movimento.
   const movimento = (d) => d.itens.concat((d.registosRotina || []).filter((x) => x.feito).map((x) => {
     const r = d.rotinas.find((y) => y.id === x.rotinaId);
-    return { metaId: r && r.metaId, prazo: x.data, pontos: 0, feito: true, feitoEm: x.data };
+    return { metaId: r && r.metaId, prazo: x.data, pontos: 0, feito: true, feitoEm: feitoEm(x) };
   }));
 
   // O que cada vez pede, quando a rotina muda de texto de vez para vez.
@@ -290,13 +293,58 @@
   function rotinasDoDia(d, data) {
     const feitos = diasFeitos(d.registosRotina || []), certas = [], livres = [], semana = segundaDe(data);
     for (const r of d.rotinas || []) {
-      const dias = feitos.get(r.id) || new Set();
+      const dias = feitos.get(r.id) || new Map();
       const v = { rotina: r, data, feito: dias.has(data), hora: horaDaRotina(r, data), texto: textoDaVez(r, data) };
       if (temDias(r)) { if (calha(r, data)) certas.push(v); }
-      else if (naRotina(r, data)) livres.push(Object.assign(v, { feitas: [...dias].filter((x) => x >= semana && x <= somarDias(semana, 6)).length, vezes: r.vezesPorSemana }));
+      else if (naRotina(r, data)) livres.push(Object.assign(v, { feitas: [...dias.keys()].filter((x) => x >= semana && x <= somarDias(semana, 6)).length, vezes: r.vezesPorSemana }));
     }
     const ordem = (v) => v.hora || "99";
     return { certas: certas.sort((a, b) => (ordem(a) < ordem(b) ? -1 : ordem(a) > ordem(b) ? 1 : 0)), livres };
+  }
+
+  // As rotinas de outros dias que foram feitas neste.
+  const recuperadas = (d, dia) => (d.registosRotina || []).filter((x) => x.feito && x.data < dia && feitoEm(x) === dia).flatMap((x) => {
+    const r = (d.rotinas || []).find((y) => y.id === x.rotinaId);
+    return r ? [{ rotina: r, data: x.data, feito: true, hora: horaDaRotina(r, x.data), texto: textoDaVez(r, x.data) }] : [];
+  }).sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
+
+  // Um bloco sem pontos a que se chamou "Margem…" é uma folga, não uma tarefa: por usar, não fica em atraso nem conta como falhado.
+  const ehFolga = (r) => !r.pontos && /^margem\b/i.test(r.texto.trim());
+
+  // As vezes por fazer de uma rotina em dias que já passaram. Sem dia certo, só depois de a semana acabar e em dias ainda livres.
+  function diasEmAtraso(r, feitos, hoje) {
+    const dias = [], semanas = new Map();
+    if (ehFolga(r)) return dias;
+    vezesDaRotina(r).forEach((v, n) => {
+      if (v.ate >= hoje || v.de < ATRASOS_DESDE) return;
+      if (!temDias(r)) semanas.set(v.de, v);
+      else if (!feitos.has(v.de)) dias.push({ data: v.de, detalhe: (r.textos && r.textos[n]) || "" });
+    });
+    for (const v of semanas.values()) {
+      const livres = [];
+      let faltam = r.vezesPorSemana;
+      for (let d = v.de; d <= v.ate; d = somarDias(d, 1)) if (feitos.has(d)) faltam--; else livres.push(d);
+      if (faltam > 0) for (const data of livres.slice(-faltam)) dias.push({ data, detalhe: textoDaVez(r, data) });
+    }
+    return dias;
+  }
+
+  /* Tudo o que ficou por fazer em dias que já passaram, do mais antigo para o mais recente: tarefas e vezes de rotinas.
+     Numa rotina, "id" é o da rotina e "data" o dia a marcar. */
+  let ultimosAtrasos = {};
+  function atrasos(d, hoje, metaId) {
+    const u = ultimosAtrasos;
+    if (u.itens !== d.itens || u.rotinas !== d.rotinas || u.registos !== d.registosRotina || u.hoje !== hoje) {
+      const feitos = diasFeitos(d.registosRotina || []);
+      const lista = d.itens.filter((i) => estaAtrasado(i, hoje)).map((i) => ({ tipo: "tarefa", id: i.id, data: i.prazo, texto: i.texto, metaId: i.metaId,
+        dias: diasEntre(i.prazo, hoje), detalhe: null, hora: null, minutos: null, registoId: null, rotina: null }));
+      for (const r of d.rotinas || []) for (const { data, detalhe } of diasEmAtraso(r, feitos.get(r.id) || new Map(), hoje))
+        lista.push({ tipo: "rotina", id: r.id, data, texto: r.texto, metaId: r.metaId, dias: diasEntre(data, hoje), detalhe, hora: horaDaRotina(r, data), minutos: r.minutos || null, registoId: idDoRegisto(r, data), rotina: r });
+      const ordem = (a) => `${a.data} ${a.tipo === "tarefa" ? "" : a.hora || "99"}`;
+      lista.sort((a, b) => (ordem(a) < ordem(b) ? -1 : ordem(a) > ordem(b) ? 1 : 0));
+      ultimosAtrasos = { itens: d.itens, rotinas: d.rotinas, registos: d.registosRotina, hoje, lista };
+    }
+    return ultimosAtrasos.lista.filter((a) => !metaId || a.metaId === metaId);
   }
 
   /* O que falta esta semana numa rotina sem dia certo. "urgente": já só cabe se for feita em todos os dias que restam.
@@ -312,7 +360,7 @@
   function rotinasDoPeriodo(d, de, ate) {
     const feitos = diasFeitos(d.registosRotina || []), juntas = new Map();
     for (const r of d.rotinas || []) {
-      const vezes = vezesDaRotina(r).filter((v) => v.ate >= de && v.ate <= ate), porUsar = [...(feitos.get(r.id) || [])];
+      const vezes = vezesDaRotina(r).filter((v) => v.ate >= de && v.ate <= ate), porUsar = [...(feitos.get(r.id) || new Map()).keys()];
       if (!vezes.length) continue;
       let n = 0;
       for (const v of vezes) { const k = porUsar.findIndex((x) => x >= v.de && x <= v.ate); if (k >= 0) { porUsar.splice(k, 1); n++; } }
@@ -323,7 +371,7 @@
     return [...juntas.values()];
   }
 
-  const somarVezes = (lista) => lista.reduce((s, x) => ({ feitas: s.feitas + x.feitas, vezes: s.vezes + x.vezes }), { feitas: 0, vezes: 0 });
+  const somarVezes = (lista) => lista.filter((x) => !ehFolga(x.rotina)).reduce((s, x) => ({ feitas: s.feitas + x.feitas, vezes: s.vezes + x.vezes }), { feitas: 0, vezes: 0 });
   const daMeta = (d, metaId) => (metaId ? Object.assign({}, d, { rotinas: (d.rotinas || []).filter((r) => r.metaId === metaId) }) : d);
   // As vezes que já deviam estar feitas nos 7 dias antes de hoje. O dia de hoje e a semana a meio ainda não contam.
   const rotinasRecentes = (d, hoje, metaId) => somarVezes(rotinasDoPeriodo(daMeta(d, metaId), somarDias(hoje, -7), somarDias(hoje, -1)));
@@ -333,14 +381,14 @@
     const adiantadas = somarVezes(rotinasDoPeriodo(d, hoje, somarDias(de, 6))).feitas;
     return { feitas: passadas.feitas + adiantadas, vezes: passadas.vezes + adiantadas };
   }
-  const chega = ({ feitas, vezes }) => feitas >= BASTA * vezes - 1e-9;
+  // Minutos contados para um bloco. Feito tarde, o tempo fica no dia em que foi feito e "dia" diz a que bloco pertence. "fora" é uma sessão a deixar de parte.
+  const minutosDoBloco = (tempos, r, data, fora) => tempos.reduce((s, t) => s + (t.rotinaId === r.id && (t.dia || t.data) === data && t.id !== fora ? t.minutos : 0), 0);
   // Um bloco de estudo fica feito com 80% dos minutos.
   const blocoFeito = (r, minutos) => minutos >= BASTA * r.minutos - 1e-9;
-  // Uma meta está em dia sem tarefas atrasadas, sem estar abaixo do previsto e com 80% das rotinas dos últimos 7 dias.
+  // Uma meta está em dia sem nada em atraso, rotinas incluídas, e sem estar abaixo do previsto.
   function metaEmDia(d, metaId, hoje) {
     const itens = contas(d).filter((i) => i.metaId === metaId);
-    return !d.itens.some((i) => i.metaId === metaId && estaAtrasado(i, hoje)) && chega(rotinasRecentes(d, hoje, metaId)) &&
-      percentagem(progressoMeta(itens)) >= percentagem(progressoPrevisto(itens, hoje));
+    return !atrasos(d, hoje, metaId).length && percentagem(progressoMeta(itens)) >= percentagem(progressoPrevisto(itens, hoje));
   }
   // Pontos acima (ou abaixo) do previsto, com o mesmo arredondamento do gráfico "O meu ano".
   const diferencaDoPrevisto = (d, hoje) => Math.round((progressoGlobal(d.metas, contas(d)) - previstoGlobal(d.metas, contas(d), hoje)) * 100);
@@ -675,7 +723,7 @@
       if (!Array.isArray(d.tempos)) erro('A lista "tempos" está errada.');
       ids(d.tempos, "tempos");
       for (const t of d.tempos)
-        if (!idsMetas.has(t.metaId) || !dataValida(t.data) || !positivo(t.minutos) || ["resultado", "feito", "proximo"].some((k) => t[k] !== undefined && typeof t[k] !== "string")) erro("Há um registo de tempo errado.");
+        if (!idsMetas.has(t.metaId) || !dataValida(t.data) || !positivo(t.minutos) || (t.dia !== undefined && !dataValida(t.dia)) || ["resultado", "feito", "proximo"].some((k) => t[k] !== undefined && typeof t[k] !== "string")) erro("Há um registo de tempo errado.");
     }
     if (d.meses !== undefined) {
       if (!Array.isArray(d.meses)) erro('A lista "meses" está errada.');
@@ -713,7 +761,7 @@
       if (!certa) erro(`A rotina "${r.texto}" está errada.`);
     }
     ids(registosRotina, "registosRotina");
-    for (const x of registosRotina) if (!idsRotinas.has(x.rotinaId) || !dataValida(x.data) || typeof x.feito !== "boolean") erro("Há um registo de rotina errado.");
+    for (const x of registosRotina) if (!idsRotinas.has(x.rotinaId) || !dataValida(x.data) || typeof x.feito !== "boolean" || (x.feitoEm != null && !dataValida(x.feitoEm))) erro("Há um registo de rotina errado.");
     if (plano !== undefined && !objecto(plano)) erro("O plano está errado.");
     if (retirar !== undefined && !(objecto(retirar) && ["metas", "itens"].every((k) => textos(retirar[k])))) erro("A lista do que sai está errada.");
     if (d.modo !== undefined && d.modo !== "juntar") erro("O ficheiro pede uma importação que esta app não conhece.");
@@ -730,6 +778,7 @@
     mesVazio, copiarPorFazer, dadosParaExportar, precisaDeCopia,
     PONTOS_DA_SERIE, datasDaSerie, formatarPontos, calendario,
     limparTestes, validarDados,
-    contas, movimento, falhou, temDias, calha, idDoRegisto, horaDaRotina, vezesDaRotina, textoDaVez, rotinasDoDia, faltaNaSemana, rotinasDoPeriodo, rotinasRecentes, rotinasDaSemana, chega, blocoFeito, metaEmDia, diferencaDoPrevisto, falhasPorRegistar, descreverVezes, mudarDias, juntarPlano,
+    ATRASOS_DESDE, atrasos, recuperadas, feitoEm, registoDaRotina, minutosDoBloco,
+    contas, movimento, falhou, ehFolga, temDias, calha, idDoRegisto, horaDaRotina, vezesDaRotina, textoDaVez, rotinasDoDia, faltaNaSemana, rotinasDoPeriodo, rotinasRecentes, rotinasDaSemana, blocoFeito, metaEmDia, diferencaDoPrevisto, falhasPorRegistar, descreverVezes, mudarDias, juntarPlano,
   };
 });

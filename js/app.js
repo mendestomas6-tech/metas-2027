@@ -11,6 +11,7 @@
   let feitasAbertas = false;
   let feitasAntes = null; // quantas do dia estavam feitas da última vez, para a luz da paisagem
   let listaAberta = false;
+  let atrasosAbertos = false;
   let rotinasAbertas = false;
   let metaDoTempo = null, minutosDoTempo = 30;
   let mesVisto = null;     // "AAAA-MM"; null = o mês actual
@@ -409,12 +410,39 @@
   let ultimaTroca = null; // para anular, enquanto a app estiver aberta
 
   // O "+" abre aqui. O microfone é o do teclado do iPhone; tocar nele põe o cursor no texto.
+  // Uma tarefa guarda-se logo, para hoje se nada for dito; várias, ou uma repetição, passam pela confirmação.
   function adicionar(meta, inicial = "") {
-    const texto = areaTexto(inicial, "Ex.: ligar ao João amanhã e rever o capítulo 3 até sexta", 4);
+    const h = diaActivo(), { inicio, fim } = dados.definicoes, amanha = L.somarDias(h, 1);
+    const texto = areaTexto(inicial, "Ex.: ligar ao João", 2);
     const atalho = (simbolo, nome, accao) => el("button", { type: "button", onclick: accao }, icone(simbolo), nome);
+    const escolhaMeta = el("select", {}, el("option", { value: "" }, "Escolhe a meta"), porOrdem(dados.metas).map((m) => el("option", { value: m.id }, m.nome)));
+    escolhaMeta.value = meta ? meta.id : "";
+    const prazo = el("input", { type: "date", min: inicio, max: fim, valor: h });
+    const outroDia = campo("Dia", prazo), nota = el("p", { classe: "nota", "aria-live": "polite" });
+    // Até ele escolher, a meta e o dia seguem o que está escrito.
+    let mexeuNaMeta = !!meta, mexeuNoDia = false, aberto = false;
+    const dias = el("div", { classe: "niveis escolher-dia", role: "group", "aria-label": "Dia" }, [["Hoje", h], ["Amanhã", amanha], ["Outro dia", ""]].map(([nome, d]) =>
+      el("button", { type: "button", "data-dia": d, disabled: d > fim, onclick: () => { mexeuNoDia = true; aberto = !d; if (d) prazo.value = d; mostrar(); if (!d) prazo.focus(); } }, nome)));
+    const mostrar = () => {
+      const d = prazo.value, outro = aberto || (d !== h && d !== amanha);
+      for (const b of dias.children) b.setAttribute("aria-pressed", String(outro ? !b.dataset.dia : b.dataset.dia === d));
+      outroDia.hidden = !outro;
+      nota.textContent = d < h ? "Esse dia já passou: entra em atraso." : d === h ? "Se não a fizeres hoje, fica em atraso." : "";
+    };
+    const ler = () => Organizar.organizar(texto.value, contexto());
+    const seguir = () => {
+      const t = ler()[0];
+      if (!mexeuNaMeta) escolhaMeta.value = t && t.metaId || "";
+      if (!mexeuNoDia) { prazo.value = t && !t.semData ? t.prazo : h; aberto = false; }
+      mostrar();
+    };
+    texto.addEventListener("input", seguir);
+    escolhaMeta.addEventListener("change", () => { mexeuNaMeta = true; });
+    prazo.addEventListener("input", () => { mexeuNoDia = aberto = true; mostrar(); });
     formulario("Nova tarefa", [
       texto,
       el("p", { classe: "nota dica-curta" }, icone("microfone"), "Uma ou várias, a escrever ou a ditar."),
+      dias, outroDia, campo("Conta para a meta", escolhaMeta), nota,
       el("details", { classe: "outras-formas" }, el("summary", {}, "Outras formas"), el("div", { classe: "atalhos" },
         atalho("enviar", "Pedir ao Claude", () => {
           if (!textoLimpo(texto)) return;
@@ -430,12 +458,26 @@
       // Uma resposta do Claude colada aqui também serve.
       const resposta = /```|^\s*(\+|(feito|data|nome|apagar) [a-z]\d[a-z])/im.test(texto.value) && Organizar.lerResposta(texto.value, contexto());
       if (resposta) { confirmarTudo(resposta, voltar); return null; }
-      const novas = Organizar.organizar(texto.value, contexto());
+      const novas = ler();
       if (!novas.length) { recusar(texto, "Não encontrei nenhuma tarefa."); return false; }
-      if (meta) for (const t of novas) t.metaId = t.metaId || meta.id;
-      confirmarTudo({ novas, alteracoes: [], duvidas: [] }, voltar);
-      return null;
-    }, null, "Organizar");
+      const uma = novas.length === 1;
+      if (!prazo.value || !prazo.checkValidity()) { recusar(prazo, "Escolhe um dia deste ano."); return false; }
+      for (const t of novas) {
+        if (mexeuNaMeta && escolhaMeta.value) t.metaId = escolhaMeta.value;
+        // O dia escolhido vale para a única tarefa, ou para as que não trazem dia no texto.
+        if (mexeuNoDia && !t.dias.length && (uma || t.semData)) { t.tipo = uma && t.prazo === prazo.value ? t.tipo : "diaria"; t.prazo = prazo.value; t.semData = false; }
+      }
+      if (!uma || novas[0].dias.length) { confirmarTudo({ novas, alteracoes: [], duvidas: [] }, voltar); return null; }
+      if (!novas[0].metaId) { recusar(escolhaMeta, "Escolhe a meta para contar na percentagem."); return false; }
+      const { novos } = Organizar.paraGuardar(novas, dados.itens, novoId, dados.rotinas);
+      if (!novos.length) { recusar(texto, "Já tens esta tarefa nesse dia."); return false; }
+      if (!await gravar(() => BD.guardarVarios("itens", novos))) return false;
+      const t = novos[0];
+      avisar((t.prazo < h ? "Em atraso: " : t.prazo === h ? "Para hoje: " : t.prazo === amanha ? "Para amanhã: " : `Até ${L.formatarData(t.prazo)}: `) + t.texto,
+        ["Anular", () => gravar(() => BD.apagar("itens", t.id), "Ficou como estava.")]);
+      return true;
+    });
+    seguir();
     porGravar = !!inicial;
   }
 
@@ -1112,7 +1154,7 @@
   }
 
   async function marcar(i, feito) {
-    const noHoje = $("ecra").dataset.dia;
+    const noHoje = $("ecra").dataset.dia, atrasado = i.prazo < diaActivo(), ano = anoAgora();
     const antes = L.percentagem(L.progressoMeta(contasDe(i.metaId)));
     const linha = $("item-" + i.id);
     if (noHoje && feito) voarParaOAnel("item-" + i.id);
@@ -1127,10 +1169,10 @@
     const depois = L.percentagem(L.progressoMeta(contasDe(i.metaId)));
     if (depois === 100 && antes < 100) { celebrar(); avisar(`${meta.nome}: concluída`, noHoje && ["Anular", () => marcar(dados.itens.find((x) => x.id === i.id), false)]); }
     else if (noHoje) {
-      const fechou = diaFechado();
+      const fechou = !atrasado && diaFechado();
       if (fechou) celebrar();
       avisar(fechou ? "Dia fechado" : "Feito: " + i.texto, ["Anular", () => marcar(dados.itens.find((x) => x.id === i.id), false)],
-        fechou ? "Feito: " + i.texto : depois > antes && `${antes}% → ${depois}%`);
+        fechou ? "Feito: " + i.texto : atrasado && anoMudou(ano) || depois > antes && `${antes}% → ${depois}%`);
     } else if (depois > antes) avisar(`${antes}% → ${depois}%`);
     return ok;
   }
@@ -1234,31 +1276,22 @@
     const semana = actual ? livres.map((v) => Object.assign(v, L.faltaNaSemana(v))) : [];
     const urgentes = semana.filter((v) => v.urgente), semDia = livres.filter((v) => !v.urgente), porFazerNaSemana = semana.reduce((s, v) => s + v.faltam, 0);
     const linhas = [
-      ...r.acumuladas.map((i) => ({ i, ordem: "0" + i.prazo })),
+      // Hoje, o que vem de trás está no cartão "Em atraso".
+      ...(actual ? [] : r.acumuladas.map((i) => ({ i, ordem: "0" + i.prazo }))),
       ...certas.filter((v) => !v.feito && v.hora).map((v) => ({ v, ordem: "2" + v.hora })),
       ...r.porFazer.map((i) => ({ i, ordem: "1" })),
       ...certas.filter((v) => !v.feito && !v.hora).map((v) => ({ v, ordem: "3" })),
       ...urgentes.map((v) => ({ v, ordem: "4" })),
     ].sort((a, b) => (a.ordem < b.ordem ? -1 : a.ordem > b.ordem ? 1 : 0));
-    // Com o dia de hoje feito, não se pede mais nada: o que vem de outros dias fica na linha de baixo.
     const fechado = actual && diaFechado();
     const n = !actual || dados.contagem || fechado ? -1 : emDestaque(linhas, base);
     const agora = n >= 0 ? linhas.splice(n, 1)[0] : null;
-    const desenhada = (x) => {
-      const li = x.i ? tarefa(x.i, h) : linhaRotina(x.v, h), caixa = li.querySelector("input");
-      if (caixa.checked || caixa.disabled) return li;
-      // Deslizar para a direita é um atalho do círculo: faz o mesmo que tocar nele.
-      const gesto = Gestos.deslizar(li, {
-        aoMudar: (px, pronto) => { li.style.transform = px ? `translateX(${px}px)` : ""; li.classList.toggle("a-deslizar", px !== 0); li.classList.toggle("pronto", pronto); if (!px) relerSeFaltar(); },
-        aoConcluir: (px, v) => { caixa.click(); gesto.ir(x.v && x.v.vezes && !x.v.urgente ? 0 : li.offsetWidth + 60, v); setTimeout(() => { if (li.isConnected) gesto.ir(0, 0); }, 1500); /* não gravou */ } });
-      return li;
-    };
-    const deOutrosDias = actual ? linhas.filter((x) => x.i && x.i.prazo < h) : [], doDia = linhas.filter((x) => !deOutrosDias.includes(x));
-    const esquecidas = actual ? ontemPorMarcar(h) : 0;
-    // A linha de ontem ocupa o lugar de uma tarefa, para o ecrã não passar das 17 coisas para tocar.
-    const MAXIMO = esquecidas && agora ? 2 : 3, visiveis = listaAberta ? doDia : doDia.slice(0, MAXIMO);
-    const feitas = [...r.feitas.map((i) => ({ i })), ...certas.filter((v) => v.feito).map((v) => ({ v }))];
-    const guardadas = doDia.length - Math.min(MAXIMO, doDia.length) + deOutrosDias.length + semDia.length + feitas.length;
+    const desenhada = (x) => comDeslize(x.i ? tarefa(x.i, h) : linhaRotina(x.v, h, x.deOutroDia), x.v && x.v.vezes && !x.v.urgente);
+    const atrasos = actual ? atrasosJuntos(h) : [];
+    // Com atrasos à vista, a lista do dia mostra menos uma linha, para o ecrã não passar das 17 coisas para tocar.
+    const doDia = linhas, MAXIMO = atrasos.length && agora ? 2 : 3, visiveis = listaAberta ? doDia : doDia.slice(0, MAXIMO);
+    const feitas = [...r.feitas.map((i) => ({ i })), ...certas.filter((v) => v.feito).map((v) => ({ v })), ...(actual ? L.recuperadas(dados, h).map((v) => ({ v, deOutroDia: true })) : [])];
+    const guardadas = doDia.length - Math.min(MAXIMO, doDia.length) + semDia.length + feitas.length;
     const passar = (nome, d, parado, classe) => el("button", { type: "button", classe: "seta " + classe, "aria-label": nome, disabled: parado,
       onclick: () => transitar(() => { dataVista = d === h ? null : d; listaAberta = feitasAbertas = rotinasAbertas = false; }) }, icone("voltar"));
     const verTudo = (classe) => guardadas > 0 && el("button", { type: "button", id: "ver-tudo", classe, "aria-expanded": String(listaAberta), onclick: () => transitar(() => { listaAberta = !listaAberta; }) }, listaAberta ? "Ver menos" : "Ver tudo");
@@ -1274,35 +1307,108 @@
     return [
       actual && widgetAneis(h),
       agora && el("section", { classe: "widget w-agora" }, agora.i ? cartaoAgora(agora.i, h) : cartaoBloco(agora.v)),
+      atrasos.length > 0 && cartaoAtrasos(atrasos, h),
       bloco("w-lista", {},
         el("div", { classe: "lista-topo" },
           el("button", { type: "button", id: "ver-dias", classe: "escolher-periodo", "aria-expanded": String(diasAbertos || !actual), onclick: () => transitar(() => { diasAbertos = actual && !diasAbertos; dataVista = null; listaAberta = false; }) },
             el("h2", {}, actual ? "Hoje" : p.titulo.split(",")[0].replace("-feira", "") + " " + Number(base.slice(8))), icone("voltar")),
-          actual ? [deOutrosDias.length > 0 && el("small", { classe: "outros" }, `${deOutrosDias.length} de outros dias`), !linhaDaSemana && verTudo("ver-tudo")]
+          actual ? !linhaDaSemana && verTudo("ver-tudo")
             : el("span", { classe: "setas" }, passar("Dia anterior", L.somarDias(base, -1), base <= inicio, ""), passar("Dia seguinte", L.somarDias(base, 1), base >= fim, "virado"))),
-        esquecidas > 0 && el("button", { type: "button", classe: "mais-linhas aviso-linha", onclick: () => { localStorage.setItem("metas-ontem-visto", h); transitar(() => { dataVista = L.somarDias(h, -1); listaAberta = true; }); } }, `Ontem: ${esquecidas} por marcar`),
         !agora && (fechado || !doDia.length) && !dados.contagem && el("div", { classe: "limpo" }, el("i", { classe: feitas.length ? "cheio" : "" }, icone(feitas.length ? "certo" : "estrela")), el("span", {}, el("strong", {}, feitas.length ? "Dia fechado" : "Dia livre"), actual && amanha(h))),
         visiveis.length > 0 && el("ul", { classe: "tarefas" }, visiveis.map(desenhada)),
         linhaDaSemana && el("button", { type: "button", id: "ver-tudo", classe: "mais-linhas aviso-linha", "aria-expanded": "false", onclick: verSemana }, el("span", {}, `Esta semana: ${porFazerNaSemana} por fazer`), "Ver tudo"),
-        listaAberta && deOutrosDias.length > 0 && [titulinho("De outros dias"), el("ul", { classe: "tarefas" }, deOutrosDias.map(desenhada))],
         listaAberta && semDia.length > 0 && [titulinho("Esta semana, no dia que der"), el("ul", { id: "esta-semana", tabindex: -1, classe: "tarefas" }, semDia.map((v) => linhaRotina(v, h)))],
         listaAberta && feitas.length > 0 && [titulinho("Feitas"), el("ul", { classe: "tarefas" }, feitas.map(desenhada))],
         !actual && verTudo("mais-linhas")),
     ];
   }
 
-  // Até ao meio-dia, as rotinas de ontem por marcar. Deixa de aparecer depois de aberta. Luanda é sempre uma hora à frente de UTC.
-  function ontemPorMarcar(h) {
-    const ontem = L.somarDias(h, -1);
-    if ((new Date().getUTCHours() + 1) % 24 >= 12 || ontem < dados.definicoes.inicio || localStorage.getItem("metas-ontem-visto") === h) return 0;
-    return L.rotinasDoDia(dados, ontem).certas.filter((v) => !v.feito).length;
+  // Deslizar para a direita é um atalho do círculo: faz o mesmo que tocar nele. "fica": a linha volta ao sítio depois de marcar.
+  function comDeslize(li, fica) {
+    const caixa = li.querySelector("input");
+    if (caixa.checked || caixa.disabled) return li;
+    const gesto = Gestos.deslizar(li, {
+      aoMudar: (px, pronto) => { li.style.transform = px ? `translateX(${px}px)` : ""; li.classList.toggle("a-deslizar", px !== 0); li.classList.toggle("pronto", pronto); if (!px) relerSeFaltar(); },
+      aoConcluir: (px, v) => { caixa.click(); gesto.ir(fica ? 0 : li.offsetWidth + 60, v); setTimeout(() => { if (li.isConnected) gesto.ir(0, 0); }, 1500); /* não gravou */ } });
+    return li;
   }
+
+  /* ---------- Em atraso ---------- */
+
+  // Os atrasos da mesma actividade ficam numa só linha, do mais antigo para o mais recente.
+  function atrasosJuntos(h) {
+    const juntos = new Map();
+    for (const a of Organizar.atrasos(dados, h)) {
+      const chave = a.metaId + "|" + a.texto.trim().toLowerCase();
+      if (!juntos.has(chave)) juntos.set(chave, []);
+      juntos.get(chave).push(a);
+    }
+    return [...juntos.values()];
+  }
+
+  // Um atraso de rotina, como as outras vezes dela: serve para marcar, abrir e começar.
+  function vezDoAtraso(a) {
+    const r = dados.rotinas.find((x) => x.id === a.id);
+    return { rotina: r, data: a.data, feito: false, hora: L.horaDaRotina(r, a.data), texto: L.textoDaVez(r, a.data) };
+  }
+  const idDoAtraso = (a) => "item-" + (a.registoId || a.id);
+  const marcarAtraso = (a, feito) => (a.tipo === "rotina" ? marcarRotina(vezDoAtraso(a), feito) : marcar(dados.itens.find((i) => i.id === a.id), feito));
+  const abrirAtraso = (a) => (a.tipo === "rotina" ? abrirRotina(vezDoAtraso(a)) : abrirTarefa(dados.metas.find((m) => m.id === a.metaId), dados.itens.find((i) => i.id === a.id)));
+  const haQuanto = (dias) => (dias === 1 ? "de ontem" : `há ${dias} dias`);
+
+  function cartaoAtrasos(juntos, h) {
+    const total = juntos.reduce((s, g) => s + g.length, 0), MAXIMO = 2;
+    return bloco("w-lista w-atrasos", { "aria-labelledby": "titulo-atrasos" },
+      el("div", { classe: "lista-topo" }, el("h2", { id: "titulo-atrasos" }, "Em atraso"), el("span", { classe: "em-atraso" }, String(total)),
+        juntos.length > MAXIMO && el("button", { type: "button", id: "ver-atrasos", classe: "ver-tudo", "aria-label": atrasosAbertos ? "Ver menos atrasos" : "Ver todos os atrasos", "aria-expanded": String(atrasosAbertos),
+          onclick: () => transitar(() => { atrasosAbertos = !atrasosAbertos; }) }, atrasosAbertos ? "Ver menos" : "Ver todos")),
+      el("ul", { classe: "tarefas" }, (atrasosAbertos ? juntos : juntos.slice(0, MAXIMO)).map((g) => comDeslize(linhaAtraso(g)))));
+  }
+
+  // O círculo conclui a vez mais antiga. Com várias, tocar no texto mostra os dias.
+  function linhaAtraso(grupo) {
+    const a = grupo[0], varias = grupo.length > 1, meta = dados.metas.find((m) => m.id === a.metaId), id = idDoAtraso(a);
+    const nota = varias ? `${grupo.length} em atraso` : haQuanto(a.dias);
+    const caixa = el("input", { type: "checkbox", id, "aria-label": `Concluir: ${a.texto}, ${varias ? `a de ${L.formatarData(a.data)}, ` : ""}${meta.nome}`, onchange: async () => { if (!await marcarAtraso(a, caixa.checked)) caixa.checked = false; } });
+    return el("li", { classe: corDaMeta(meta) }, el("label", { for: id }, caixa),
+      el("button", { type: "button", classe: "tarefa-texto", "aria-label": `Abrir: ${a.texto}, ${nota}`, onclick: () => (varias ? abrirAtrasos(grupo) : abrirAtraso(a)) },
+        nomeDaRotina(a.texto, !varias && a.detalhe), el("small", { classe: "atraso" }, nota), el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta)))));
+  }
+
+  // Os dias em atraso de uma actividade. Marcar e desmarcar fica logo guardado.
+  function abrirAtrasos(grupo) {
+    const meta = dados.metas.find((m) => m.id === grupo[0].metaId);
+    abrirJanela(
+      el("div", { classe: "botoes barra-folha" },
+        el("button", { type: "button", classe: "redondo cinza", "aria-label": "Fechar", onclick: fecharJanela }, icone("fechar")), el("span")),
+      el("div", { classe: "ver-tarefa " + corDaMeta(meta) }, el("h2", { id: "janela-titulo" }, grupo[0].texto),
+        el("p", {}, el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta))), meta.nome), el("p", { classe: "nota" }, "Marca os dias que já fizeste. Contam na percentagem do ano.")),
+      el("ul", { classe: "tarefas" }, grupo.map((a, n) => {
+        const dia = L.periodo("dia", a.data).titulo.split(" de ")[0], id = "atraso-" + n;
+        const li = el("li", { classe: corDaMeta(meta) });
+        const caixa = el("input", { type: "checkbox", id, "aria-label": `Concluir: ${dia}`, onchange: async () => {
+          const sim = caixa.checked;
+          caixa.disabled = true;
+          if (await marcarAtraso(a, sim)) li.classList.toggle("feito", sim); else caixa.checked = !sim;
+          caixa.disabled = false;
+        } });
+        li.append(el("label", { for: id }, caixa), el("button", { type: "button", classe: "tarefa-texto", "aria-label": `Abrir: ${dia}`, onclick: () => { if (!caixa.checked) abrirAtraso(a); } },
+          nomeDaRotina(dia, a.detalhe), el("small", { classe: "atraso" }, haQuanto(a.dias))));
+        return li;
+      })));
+  }
+
+  // Para o aviso depois de concluir um atraso: a percentagem do ano, se tiver mudado à vista.
+  const anoAgora = () => L.umaCasa(L.progressoGlobal(dados.metas, L.contas(dados)));
+  const anoMudou = (antes) => (anoAgora() === antes ? "" : `Ano: ${antes}% → ${anoAgora()}%`);
 
   // Tarefas e rotinas do dia, juntas.
   function contaDoDia(d, h) {
     const r = L.itensDoPeriodo(dados.itens, d, d, h), { certas } = L.rotinasDoDia(dados, d);
     // O que vem de outros dias não entra na conta de hoje: senão o anel nunca fechava.
-    return { feitas: r.feitas.length + certas.filter((v) => v.feito).length, total: r.total - (d === h ? r.acumuladas.length : 0) + certas.length };
+    // E o que se fez nesse dia de outro anterior conta no dia a que pertence.
+    const tarde = r.feitas.filter((i) => i.prazo < d).length;
+    return { feitas: r.feitas.length - tarde + certas.filter((v) => v.feito).length, total: r.total - tarde - (d === h ? r.acumuladas.length : 0) + certas.length };
   }
 
   // Os sete dias, cada um com o seu anel. Tocar num dia mostra o que ele tem.
@@ -1345,6 +1451,7 @@
     const r = L.itensDoPeriodo(dados.itens, p.de, p.ate, h);
     const { inicio, fim } = dados.definicoes;
     const actual = p.de <= h && h <= p.ate;
+    const emAtraso = actual ? Organizar.atrasos(dados, h).length : r.acumuladas.length;
     const nomes = { dia: "Dia", semana: "Semana", mes: "Mês", trimestre: "Trimestre", semestre: "Semestre", ano: "Ano" };
     const titulo = vista === "dia" ? (actual ? "Hoje" : p.titulo.split(",")[0].replace("-feira", "") + " " + Number(p.de.slice(8)))
       : vista === "semana" ? (actual ? "Esta semana" : p.titulo) : vista === "mes" ? p.titulo.split(" ")[0] : p.titulo;
@@ -1367,7 +1474,7 @@
       el("div", { classe: "lista-topo" },
         // O título é o menu dos períodos: no iPhone abre o menu do próprio sistema.
         el("label", { classe: "escolher-periodo" }, el("h2", {}, titulo), icone("voltar"), periodos),
-        r.acumuladas.length > 0 && el("span", { classe: "em-atraso" }, `${r.acumuladas.length} em atraso`),
+        emAtraso > 0 && el("span", { classe: "em-atraso" }, `${emAtraso} em atraso`),
         el("span", { classe: "setas" }, seta("Período anterior", L.somarDias(p.de, -1), p.de <= inicio, ""), seta("Período seguinte", L.somarDias(p.ate, 1), p.ate >= fim, "virado"))),
       agora && cartaoAgora(agora, h),
       blocoAgora && cartaoBloco(blocoAgora),
@@ -1440,38 +1547,40 @@
     ];
   }
 
-  function linhaRotina(v, h) {
+  function linhaRotina(v, h, deOutroDia) {
     const r = v.rotina, meta = dados.metas.find((m) => m.id === r.metaId), id = "item-" + L.idDoRegisto(r, v.data);
-    const falhou = !v.vezes && !v.feito && v.data < h;
+    const emAtraso = !v.vezes && !v.feito && v.data < h && !L.ehFolga(r);
     const caixa = el("input", { type: "checkbox", id, checked: v.feito, disabled: v.data > h, "aria-label": `${r.texto}, ${meta.nome}`, onchange: async () => {
       if (!await marcarRotina(v, caixa.checked)) caixa.checked = v.feito;
     } });
-    const nota = v.vezes ? `${v.feitas} de ${v.vezes}` : falhou ? "falhou" : v.hora || (r.minutos ? L.formatarMinutos(r.minutos) : "");
+    const nota = deOutroDia ? `de ${L.formatarData(v.data)}` : v.vezes ? `${v.feitas} de ${v.vezes}` : emAtraso ? "em atraso" : v.hora || (r.minutos ? L.formatarMinutos(r.minutos) : "");
     return el("li", { classe: corDaMeta(meta) + (v.feito ? " feito" : "") },
       el("label", { for: id }, caixa),
       el("button", { type: "button", classe: "tarefa-texto", "aria-label": `Abrir: ${r.texto}`, onclick: () => abrirRotina(v) },
         nomeDaRotina(r.texto, v.texto), nota && el("small", {}, nota), el("i", { classe: "simbolo" }, icone(simboloDaMeta(meta)))));
   }
 
-  // Minutos já contados num bloco, nesse dia. "fora" é uma sessão a deixar de parte.
-  const minutosDoBloco = (r, data, fora) => dados.tempos.filter((t) => t.rotinaId === r.id && t.data === data && t.id !== fora).reduce((s, t) => s + t.minutos, 0);
+  // Minutos já contados num bloco. "data" é o dia do plano; "fora" é uma sessão a deixar de parte.
+  const minutosDoBloco = (r, data, fora) => L.minutosDoBloco(dados.tempos, r, data, fora);
+  // Um bloco feito tarde conta os minutos hoje; "dia" guarda o dia a que pertence.
+  const quandoConta = (data) => (data < diaActivo() ? { data: diaActivo(), dia: data } : { data });
 
   // Marca ou desmarca uma vez. Um bloco de estudo sem tempo contado regista também os seus minutos; se já houver, não se inventa o resto.
   async function marcarRotina(v, feito) {
-    const r = v.rotina, id = L.idDoRegisto(r, v.data), noHoje = $("ecra").dataset.dia;
+    const r = v.rotina, id = L.idDoRegisto(r, v.data), noHoje = $("ecra").dataset.dia, ano = anoAgora();
     const antes = L.percentagem(L.progressoMeta(contasDe(r.metaId)));
     if (noHoje && feito) { if (!v.vezes) voarParaOAnel("item-" + id); const li = $("item-" + id) && $("item-" + id).closest("li"); if (li && (!v.vezes || v.urgente)) li.classList.add("a-sair"); }
     const tempo = feito && r.contaNoLimite && r.minutos && !minutosDoBloco(r, v.data)
-      ? { id: id + "-tempo", metaId: r.metaId, data: v.data, minutos: r.minutos, registadoEm: Date.now(), rotinaId: r.id } : null;
+      ? Object.assign({ id: id + "-tempo", metaId: r.metaId, minutos: r.minutos, registadoEm: Date.now(), rotinaId: r.id }, quandoConta(v.data)) : null;
     const ok = await gravar(async () => {
-      await BD.marcarRotina({ id, rotinaId: r.id, data: v.data, feito, quando: Date.now() }, tempo, feito ? null : id + "-tempo");
+      await BD.marcarRotina(L.registoDaRotina(r, v.data, feito, diaActivo()), tempo, feito ? null : id + "-tempo");
       if (noHoje && feito) await espera(480); // já está guardado; só falta a linha sair
     });
     if (!ok || !feito) return ok;
     const anular = noHoje && ["Anular", () => marcarRotina(v, false)];
     const depois = L.percentagem(L.progressoMeta(contasDe(r.metaId)));
     if (noHoje && v.data === diaActivo() && !v.vezes && diaFechado()) { celebrar(); avisar("Dia fechado", anular, "Feito: " + r.texto); }
-    else if (noHoje || tempo) avisar("Feito: " + r.texto, anular, [v.vezes && `${v.feitas + 1} de ${v.vezes} ${L.periodo("semana", v.data).ate < diaActivo() ? "nessa" : "esta"} semana`, tempo && `+ ${L.formatarMinutos(tempo.minutos)}`].filter(Boolean).join(", "));
+    else if (noHoje || tempo) avisar("Feito: " + r.texto, anular, [v.vezes && `${v.feitas + 1} de ${v.vezes} ${L.periodo("semana", v.data).ate < diaActivo() ? "nessa" : "esta"} semana`, tempo && `+ ${L.formatarMinutos(tempo.minutos)}`, v.data < diaActivo() && anoMudou(ano)].filter(Boolean).join(", "));
     else if (depois > antes) avisar(`${antes}% → ${depois}%`);
     return ok;
   }
@@ -1488,7 +1597,7 @@
     const r = v.rotina, meta = dados.metas.find((m) => m.id === r.metaId), passo = r.bloco && (L.ultimaSessao(dados.tempos, r.metaId) || {}).proximo;
     return cartaoDestaque(meta, { texto: r.texto, nota: [v.hora || "Hoje", r.minutos && L.formatarMinutos(r.minutos)].filter(Boolean).join(", "), passo, id: "item-" + L.idDoRegisto(r, v.data),
       abrir: () => abrirRotina(v), marcar: (sim) => marcarRotina(v, sim),
-      comecar: r.bloco && (() => (r.minutos ? comecarContagem(r.metaId, r.minutos, passo || "", { rotinaId: r.id, data: v.data }) : abrirTempo(v))), minutos: r.minutos });
+      comecar: r.bloco && (() => (r.minutos ? comecarContagem(r.metaId, r.minutos, passo || "", Object.assign({ rotinaId: r.id }, quandoConta(v.data))) : abrirTempo(v))), minutos: r.minutos });
   }
 
   // O que fazer agora: o círculo marca, o texto abre e há um só botão.
@@ -1741,7 +1850,7 @@
         el("p", { classe: "nota" }, `${L.formatarMinutos(t.total)}${planeado > 0 ? ` de ${L.formatarMinutos(planeado)}` : ""} esta semana`)),
         el("button", { type: "button", classe: "redondo cinza", "aria-label": "Fechar", onclick: fecharJanela }, icone("fechar"))),
       !rotina && !certa && escolhas,
-      el("div", { classe: "comecar" }, tempos, outro, resultado, el("button", { type: "button", classe: "principal", onclick: () => minutosValidos() && comecarContagem(metaDoTempo, minutos, resultado.value.trim(), rotina ? { rotinaId: rotina.id, data: v.data } : certa && certa.itemId && { itemId: certa.itemId }) }, icone("comecar"), "Começar")),
+      el("div", { classe: "comecar" }, tempos, outro, resultado, el("button", { type: "button", classe: "principal", onclick: () => minutosValidos() && comecarContagem(metaDoTempo, minutos, resultado.value.trim(), rotina ? Object.assign({ rotinaId: rotina.id }, quandoConta(v.data)) : certa && certa.itemId && { itemId: certa.itemId }) }, icone("comecar"), "Começar")),
       jaFeito, foiOntem,
       !rotina && !certa && ultimo && el("div", { classe: "ultimo" }, el("span", {}, `Último: ${L.formatarMinutos(ultimo.minutos)}, ${nomeCurto(dados.metas.find((m) => m.id === ultimo.metaId))}`),
         el("button", { type: "button", "aria-label": "Apagar o último registo", onclick: () => confirmar("Apagar o último registo?",
@@ -1761,7 +1870,7 @@
     return true;
   }
 
-  // "de" diz o que se está a fazer: { rotinaId, data } num bloco, { itemId } numa tarefa.
+  // "de" diz o que se está a fazer: { rotinaId, data, dia } num bloco, { itemId } numa tarefa.
   async function comecarContagem(metaId, minutos, resultado = "", de) {
     Som.preparar();
     if (await mudarContagem(Object.assign({ id: novoId(), metaId, minutos, data: diaActivo(), fim: Date.now() + minutos * 60000, resta: null, resultado }, de))) { desenhar(); abrirContagem(); }
@@ -1818,12 +1927,13 @@
   }
 
   // O fecho fica pendente até se mostrar: se a app estiver fechada, aparece na abertura seguinte.
-  const sessao = (c, minutos, registadoEm) => Object.assign({ id: c.id, metaId: c.metaId, data: c.data, minutos, registadoEm, fechoPendente: aparelho }, c.resultado && { resultado: c.resultado }, c.rotinaId && { rotinaId: c.rotinaId }, c.itemId && { itemId: c.itemId });
+  const sessao = (c, minutos, registadoEm) => Object.assign({ id: c.id, metaId: c.metaId, data: c.data, minutos, registadoEm, fechoPendente: aparelho }, c.resultado && { resultado: c.resultado }, c.rotinaId && { rotinaId: c.rotinaId }, c.dia && { dia: c.dia }, c.itemId && { itemId: c.itemId });
+  const diaDoTempo = (tempo) => tempo.dia || tempo.data; // o dia do plano a que a sessão pertence
   // Um bloco do plano fica feito quando o tempo contado nesse dia chega a 80% do previsto.
   function registoDaSessao(tempo) {
     const r = tempo && tempo.rotinaId && dados.rotinas.find((x) => x.id === tempo.rotinaId);
     if (!r) return null;
-    return L.blocoFeito(r, minutosDoBloco(r, tempo.data, tempo.id) + tempo.minutos) ? { id: L.idDoRegisto(r, tempo.data), rotinaId: r.id, data: tempo.data, feito: true, quando: Date.now() } : null;
+    return L.blocoFeito(r, minutosDoBloco(r, diaDoTempo(tempo), tempo.id) + tempo.minutos) ? L.registoDaRotina(r, diaDoTempo(tempo), true, tempo.data) : null;
   }
 
   // Chegou ao fim: regista sozinho, mesmo que tenha acabado com a app fechada.
@@ -1848,9 +1958,9 @@
     delete visto.itemId; // só serve para esta pergunta
     const item = tempo.itemId && dados.itens.find((i) => i.id === tempo.itemId && !i.feito);
     const bloco = tempo.rotinaId && dados.rotinas.find((r) => r.id === tempo.rotinaId);
-    const blocoMarcado = bloco && dados.registosRotina.some((x) => x.id === L.idDoRegisto(bloco, tempo.data) && x.feito);
+    const blocoMarcado = bloco && dados.registosRotina.some((x) => x.id === L.idDoRegisto(bloco, diaDoTempo(tempo)) && x.feito);
     const concluida = (item || (bloco && !blocoMarcado)) && el("input", { type: "checkbox", role: "switch" });
-    const marcarFeito = () => (item ? marcar(dados.itens.find((i) => i.id === item.id) || item, true) : marcarRotina({ rotina: bloco, data: tempo.data, vezes: bloco.vezesPorSemana }, true));
+    const marcarFeito = () => (item ? marcar(dados.itens.find((i) => i.id === item.id) || item, true) : marcarRotina({ rotina: bloco, data: diaDoTempo(tempo), vezes: bloco.vezesPorSemana }, true));
     BD.guardar("tempos", visto).then(() => { dados.tempos = dados.tempos.map((t) => (t.id === visto.id ? visto : t)); }).catch(console.error);
     const feito = areaTexto("", tempo.resultado || "Ex.: duas páginas revistas", 2), proximo = areaTexto("", "Ex.: abrir o capítulo 3", 2);
     for (const x of [feito, proximo]) { x.maxLength = 140; x.removeAttribute("aria-labelledby"); }
@@ -1861,7 +1971,7 @@
     };
     formulario(`${L.formatarMinutos(tempo.minutos)} feitos`, [
       el("p", { classe: "nota ao-centro" }, `Já ficou registado em ${nomeCurto(meta)}${blocoMarcado ? " e o bloco conta como feito" : ""}.`),
-      concluida && el("label", { classe: "interruptor" }, el("span", {}, item ? "Tarefa concluída" : "Contar como feito", el("small", {}, item ? item.texto : `${L.formatarMinutos(minutosDoBloco(bloco, tempo.data))} de ${L.formatarMinutos(bloco.minutos || tempo.minutos)}`)), concluida),
+      concluida && el("label", { classe: "interruptor" }, el("span", {}, item ? "Tarefa concluída" : "Contar como feito", el("small", {}, item ? item.texto : `${L.formatarMinutos(minutosDoBloco(bloco, diaDoTempo(tempo)))} de ${L.formatarMinutos(bloco.minutos || tempo.minutos)}`)), concluida),
       campo("Ficou feito", feito),
       campo("Começo a próxima por", proximo),
       el("div", { classe: "atalhos" },
@@ -1870,12 +1980,12 @@
           if (!await guardar()) return;
           const acabou = concluida && concluida.checked;
           if (acabou && !await marcarFeito()) return;
-          comecarContagem(tempo.metaId, tempo.minutos >= 5 ? tempo.minutos : minutosDoTempo, seguinte, concluida && !acabou ? (item ? { itemId: item.id } : { rotinaId: bloco.id, data: tempo.data }) : undefined);
+          comecarContagem(tempo.metaId, tempo.minutos >= 5 ? tempo.minutos : minutosDoTempo, seguinte, concluida && !acabou ? (item ? { itemId: item.id } : Object.assign({ rotinaId: bloco.id }, quandoConta(diaDoTempo(tempo)))) : undefined);
         } }, icone("comecar"), "Outra sessão"),
         el("button", { type: "button", onclick: () => { fecharJanela();
           // Só desmarca o bloco se ele ficar sem minutos que cheguem.
-          const registo = bloco && !L.blocoFeito(bloco, minutosDoBloco(bloco, tempo.data, tempo.id)) ? registoDaSessao(tempo) : null;
-          gravar(() => registo ? BD.marcarRotina(Object.assign({}, registo, { feito: false }), null, tempo.id) : BD.apagar("tempos", tempo.id))
+          const registo = bloco && !L.blocoFeito(bloco, minutosDoBloco(bloco, diaDoTempo(tempo), tempo.id)) ? registoDaSessao(tempo) : null;
+          gravar(() => registo ? BD.marcarRotina(L.registoDaRotina(bloco, diaDoTempo(tempo), false, diaActivo()), null, tempo.id) : BD.apagar("tempos", tempo.id))
             .then((ok) => { if (ok) avisar("Tempo apagado.", ["Anular", () => gravar(() => registo ? BD.marcarRotina(registo, visto) : BD.guardar("tempos", visto))]); }); } }, icone("lixo"), "Não registar")),
     ], async () => {
       if (!await guardar()) return false;
@@ -2079,7 +2189,7 @@
     const h = diaActivo(), largura = Math.min(document.documentElement.clientWidth, 720) - 68, b = Organizar.balanco(dados, h);
     const t = L.tempoDaSemana(dados.tempos, h).total;
     const semana = L.periodo("semana", h), nesta = (d) => !!d && d >= semana.de && d <= h;
-    const feitas = dados.registosRotina.filter((x) => x.feito && nesta(x.data)).length + dados.itens.filter((i) => i.feito && nesta(i.feitoEm)).length;
+    const feitas = dados.registosRotina.filter((x) => x.feito && nesta(L.feitoEm(x))).length + dados.itens.filter((i) => i.feito && nesta(i.feitoEm)).length;
     return [
       cabecalho("Balanço", "graficos"),
       el("section", { classe: "widget como-vou" }, el("h2", {}, b.rotinas || (feitas ? `${feitas} ${feitas === 1 ? "feita" : "feitas"} esta semana` : b.tom === "mau" ? "Semana por começar" : b.titulo)),
@@ -2297,7 +2407,7 @@
         opcao("limpar", 5, "Limpar testes", "Tira confirmações e tempos, mantém as metas", { accao: () => confirmar("Limpar testes?",
           "Todas as confirmações e tempos registados até agora serão apagados, e as caixas do Mês ficam por marcar. Antes disso, a app guarda uma cópia." + emTodos(), "Limpar",
           () => gravarComCopia("Antes de limpar os testes", () => BD.substituirTudo(L.limparTestes(dados)), "Testes limpos.")) })),
-      el("p", { classe: "nota rodape" }, def && `Plano de ${L.formatarData(def.inicio)} a ${L.formatarData(def.fim)}`, def && el("br"), "Metas 2027, versão 19", el("br"), "Relevo: U.S. Geological Survey, por Mapzen/AWS", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
+      el("p", { classe: "nota rodape" }, def && `Plano de ${L.formatarData(def.inicio)} a ${L.formatarData(def.fim)}`, def && el("br"), "Metas 2027, versão 20", el("br"), "Relevo: U.S. Geological Survey, por Mapzen/AWS", el("br"), "Versículos: Almeida Revista e Corrigida, Lisboa, 1911, com ortografia actualizada"),
     ];
   }
 

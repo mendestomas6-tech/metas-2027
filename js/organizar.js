@@ -266,6 +266,13 @@
       ...(linhas.length ? ["Lista (código, tarefa, meta, data):", ...linhas.slice(0, MAXIMO).map((l) => linhaDaLista(l, codigos, codigosMetas, hoje))] : [])].join("\n");
   }
 
+  // Uma linha com as vezes em falta de cada rotina. Não têm código: marcam-se na app.
+  function rotinasEmAtraso(d, hoje) {
+    const conta = new Map();
+    for (const a of L.atrasos(d, hoje)) if (a.tipo === "rotina") conta.set(a.texto, (conta.get(a.texto) || 0) + 1);
+    return conta.size ? [`Rotinas em atraso: ${[...conta].map(([texto, n]) => `${texto} (${n})`).join("; ")}`] : [];
+  }
+
   function pedidoDeAnalise(d, hoje, pergunta = "Como estou e o que faço esta semana?") {
     const codigosMetas = darCodigos(d.metas.map((m) => m.id));
     const linhas = porFazer(d.itens, hoje), codigos = darCodigos(linhas.map((l) => l.id));
@@ -283,7 +290,7 @@
     return [`Pergunta: ${pergunta}`, "", "Responde só com um bloco de código, para eu copiar tudo de uma vez:",
       "conselho frase curta e concreta (2 a 4 linhas destas)",
       "Só se fizer sentido mudar algo, junta uma alteração por linha, nestes formatos:", FORMATO, "",
-      `Hoje: ${hoje}. Limite: ${L.formatarMinutos(d.definicoes.limiteSemanal)} por semana.`, ...metas, "Lista (código, tarefa, meta, data):",
+      `Hoje: ${hoje}. Limite: ${L.formatarMinutos(d.definicoes.limiteSemanal)} por semana.`, ...metas, ...rotinasEmAtraso(d, hoje), "Lista (código, tarefa, meta, data):",
       ...escolhidas.map((l) => linhaDaLista(l, codigos, codigosMetas, hoje))].join("\n");
   }
 
@@ -408,11 +415,11 @@
     for (const m of d.metas) {
       const itens = d.itens.filter((i) => i.metaId === m.id);
       const porFazer = itens.filter((i) => !i.feito && !L.falhou(i, hoje));
-      if (!porFazer.length) continue;
-      const atrasados = porFazer.filter((i) => L.estaAtrasado(i, hoje)).sort((a, b) => (a.prazo < b.prazo ? -1 : 1));
+      const atrasados = L.atrasos(d, hoje, m.id);
+      if (!porFazer.length && !atrasados.length) continue;
       if (atrasados.length) {
-        const dias = L.diasEntre(atrasados[0].prazo, hoje);
-        junta(1000 + dias, "mau", m, `${m.nome}: ${vezes(atrasados.length, "coisa", "coisas")} em atraso, a mais antiga há ${duracao(dias)}.`, atrasados.length === 1 ? atrasados[0].id : null);
+        const dias = atrasados[0].dias;
+        junta(1000 + dias, "mau", m, `${m.nome}: ${vezes(atrasados.length, "coisa", "coisas")} em atraso, a mais antiga há ${duracao(dias)}.`, atrasados.length === 1 && atrasados[0].tipo === "tarefa" ? atrasados[0].id : null);
       }
       const marco = porFazer.filter((i) => i.tipo === "marco" && i.prazo >= hoje).sort((a, b) => (a.prazo < b.prazo ? -1 : 1))[0];
       const falta = marco && L.diasEntre(hoje, marco.prazo);
@@ -449,22 +456,19 @@
 
   // A resposta curta a "como estou?" e a próxima coisa a fazer.
   function balanco(d, hoje) {
-    const porFazerJa = L.ordenarItens(d.itens.filter((i) => !i.feito && !L.falhou(i, hoje))), atrasados = porFazerJa.filter((i) => L.estaAtrasado(i, hoje));
+    const porFazerJa = L.ordenarItens(d.itens.filter((i) => !i.feito && !L.falhou(i, hoje))), atrasados = L.atrasos(d, hoje);
     const real = L.percentagem(L.progressoGlobal(d.metas, L.contas(d))), previsto = L.percentagem(L.previstoGlobal(d.metas, L.contas(d), hoje));
     const seguinte = porFazerJa[0] || null;
     // As rotinas contam-se pelos últimos 7 dias; mostram-se pela semana, que é como se pensa nelas.
-    const sete = L.rotinasRecentes(d, hoje), semana = L.rotinasDaSemana(d, hoje), falham = !L.chega(sete), ha = (d.rotinas || []).length > 0;
+    const sete = L.rotinasRecentes(d, hoje), semana = L.rotinasDaSemana(d, hoje), ha = (d.rotinas || []).length > 0;
     const [contadas, quando] = semana.vezes ? [semana, "esta semana"] : [sete, "em 7 dias"];
     const rotinas = contadas.vezes ? `Rotinas: ${contadas.feitas} de ${contadas.vezes} ${quando}` : null;
-    const porFazer = (c) => c.vezes - c.feitas, faltam = porFazer(semana) || porFazer(sete);
-    const aviso = falham ? `${porFazer(semana) ? "Esta semana" : "Nos últimos 7 dias"} ${faltam === 1 ? "ficou" : "ficaram"} ${vezes(faltam, "rotina", "rotinas")} por fazer.` : "";
     const diferenca = L.diferencaDoPrevisto(d, hoje);
-    const base = { real, previsto, seguinte, rotinas, aviso, dias: seguinte ? L.diasEntre(hoje, seguinte.prazo) : null };
+    const base = { real, previsto, seguinte, rotinas, aviso: "", atrasos: atrasados.length, dias: seguinte ? L.diasEntre(hoje, seguinte.prazo) : null };
     const diz = (tom, titulo, texto) => Object.assign(base, { tom, titulo, texto });
     if (!d.itens.length && !ha) return diz("inicio", "Sem tarefas", "Junta a primeira no botão +.");
     if (!seguinte && (!ha || real >= 100)) return diz("bom", "Tudo feito", "Cumpriste todas as metas do ano.");
-    if (atrasados.length) return diz("mau", vezes(atrasados.length, "coisa em atraso", "coisas em atraso"), falham ? aviso : atrasados.length === 1 ? "Resolve-a e voltas a estar em dia." : "Começa pela mais antiga.");
-    if (falham) return diz("aviso", rotinas, aviso);
+    if (atrasados.length) return diz("mau", vezes(atrasados.length, "coisa em atraso", "coisas em atraso"), atrasados.length === 1 ? "Resolve-a e voltas a estar em dia." : "Começa pela mais antiga.");
     if (!d.tempos.length && !L.movimento(d).some((i) => i.feito)) {
       const marcos = d.itens.filter((i) => i.tipo === "marco").length;
       return diz("inicio", "Pronto para começar", `${vezes(marcos, "marco", "marcos")} em ${vezes(d.metas.length, "meta", "metas")}, até Dezembro.`);
@@ -474,5 +478,5 @@
     return diz("bom", "Estás em dia", "Nada em atraso. Continua assim.");
   }
 
-  return { organizar, paraGuardar, mexeNaLista, pedidoDeAlteracoes, pedidoDeAnalise, lerResposta, lerConselhos, prepararAlteracoes, anular, analisar, objectivoDoMes, balanco, sugerirMeta };
+  return { atrasos: L.atrasos, organizar, paraGuardar, mexeNaLista, pedidoDeAlteracoes, pedidoDeAnalise, lerResposta, lerConselhos, prepararAlteracoes, anular, analisar, objectivoDoMes, balanco, sugerirMeta };
 });
